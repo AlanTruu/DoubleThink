@@ -1,12 +1,13 @@
 use std::ptr;
 
 use crate::chunks::{Chunk, Value};
+use crate::compiler::Compiler;
 use crate::debug::disassemble_instruction;
 
 const STACK_MAX : usize = 256;
 
 pub struct VM {
-    chunk : *const Chunk,
+    chunk : *mut Chunk,
     ip : *const u8,
     base : *const u8,
     end : *const u8,
@@ -16,7 +17,7 @@ pub struct VM {
 impl VM {
     pub fn new() -> Self {
         Self {
-            chunk : ptr::null(),
+            chunk : ptr::null_mut(),
             ip : ptr::null(),
             base : ptr::null(),
             end : ptr::null(),
@@ -24,24 +25,49 @@ impl VM {
         }
     }
 
-    pub fn interpret(&mut self, chunk : *const Chunk) -> InterpretResult {
-        if !chunk.is_null() {
-            self.chunk = chunk;
-
-            // initialize instruction pointer and end pointer
+    pub fn clean_memory(&mut self) {
+        if !self.chunk.is_null() {
             unsafe {
-                self.ip = (*chunk).get_code().as_ptr();
-                self.base = self.ip;
-                self.end = self.ip.add((*chunk).get_code().len())
+                drop(Box::from_raw(self.chunk));
+                self.chunk = ptr::null_mut();
+                self.ip = ptr::null();
+                self.base = ptr::null();
+                self.end = ptr::null();
             }
-
-            self.run()
-        } else {
-            InterpretResult::RuntimeError
         }
     }
 
+    /// Creates an empty chunk and passes it to the compiler,
+    /// executes resulting bytecode.
+    pub fn interpret(&mut self,  source : &str) -> InterpretResult {
+        let chunk = Box::into_raw(Box::new(Chunk::new()));
+
+        let mut compiler = Compiler::new(source);
+
+        if !compiler.compile(chunk) {
+            self.clean_memory();
+            return InterpretResult::CompileError
+        }
+
+        unsafe {
+            self.chunk = chunk;
+            self.ip = (*chunk).get_code().as_ptr();
+            self.base = self.ip;
+            self.end = self.ip.add((*chunk).get_code().len());
+            println!("VM memory assigned");
+        }
+
+        let result = self.run();
+
+        // Drop chunk and reset pointers
+        self.clean_memory();
+
+        result
+    }
+
     pub fn run(&mut self) -> InterpretResult {
+        println!("Virtual machine run initiated");
+
         loop {
             for val in &self.stack {
                 println!("Stack slot [{}]", val)

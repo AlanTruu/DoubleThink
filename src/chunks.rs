@@ -2,7 +2,7 @@ use std::fmt;
 
 pub const DEFAULT_CAPACITY : usize = 8;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 #[repr(u8)]
 pub enum Instruction {
     Ret = 0x00,

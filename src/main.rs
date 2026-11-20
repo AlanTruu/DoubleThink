@@ -1,6 +1,21 @@
 use double_think::chunks::{Chunk, Instruction, Value};
 use double_think::vm::VM;
+use double_think::utils::{run_file, repl};
+use std::env;
+
 fn main() {
+    let args : Vec<String> = env::args().collect();
+
+    if args.len() == 1 {
+        println!("Running repl");
+        repl();
+    } else if args.len() == 2 {
+        let path = &args[1];
+        run_file(path.into());
+    } else {
+        println!("Usage: double_think [path]");
+    }
+
     let mut vm = VM::new();
 
     let mut chunk = Chunk::new();
@@ -28,8 +43,7 @@ fn main() {
 
     let chunk_ptr : *const Chunk  = &chunk;
 
-    vm.interpret(chunk_ptr);
+    // vm.interpret(chunk_ptr);
 
-    // println!("{:?}", chunk.get_values());
-    // println!("{:?}", chunk.get_code());
+
 }

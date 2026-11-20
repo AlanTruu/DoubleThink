@@ -1,0 +1,261 @@
+use crate::chunks::{Chunk, Instruction, Value};
+use crate::debug::disassemble_chunk;
+use crate::scanner::init_scanner;
+use crate::scanner::{Token, TokenType};
+
+use std::clone;
+use std::u8::MAX;
+use std::vec::IntoIter;
+use std::iter::Peekable;
+
+type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Precedence);
+
+const RULES : [Rule ; 43] = [
+    (Some(grouping), None,Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (Some(unary), Some(binary), Precedence::Term),
+    (None, Some(binary), Precedence::Term),
+    (None, None, Precedence::None),
+    (None, Some(binary), Precedence::Factor),
+    (None, Some(binary), Precedence::Factor),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (Some(number), None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+    (None, None, Precedence::None),
+];
+
+pub struct Compiler {
+    pub tokens :  Peekable<std::vec::IntoIter<Token>>,
+}
+
+
+impl Compiler {
+    pub fn new(source : &str) -> Self {
+        Self {
+            tokens : init_scanner(source).into_iter().peekable()
+        }
+    }
+
+    pub fn print(&self) {
+        println!("Tokens: {:?}", self.tokens);
+    }
+
+    pub fn get_token_count(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn compile(&mut self, chunk : *mut Chunk) -> bool {
+        let mut error_less = true;
+        let mut panic_mode = false;
+
+        let mut prev : Option<Token> = None;
+
+        loop {
+            println!("LOOPING");
+            if let None = self.tokens.peek() {
+                break;
+            }
+
+            expression(&mut self.tokens, chunk);
+        }
+        self.end_compiler(chunk);
+        error_less
+    }
+
+    fn end_compiler(&mut self, chunk : *mut Chunk) {
+        println!("ENDING COMPILER");
+        emit_byte(chunk, Instruction::Ret as u8, 67);
+        unsafe {
+            disassemble_chunk(&*chunk, "DEBUG CHUNK");
+        }
+
+    }
+}
+
+fn expression(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
+    parse_precedence(tokens, chunk, Precedence::Assignment);
+}
+
+fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token) {
+    parse_precedence(tokens, chunk, Precedence::Unary);
+
+    match operator.get_type() {
+        TokenType::Minus => emit_byte(chunk, Instruction::Negate as u8, operator.get_line()),
+        _ => todo!()
+    }
+}
+
+fn grouping(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+    expression(tokens, chunk);
+
+    if let None = tokens.next_if(|token| if let TokenType::RightParen = token.get_type() {true} else {false}) {
+        error_at(&token, "Expected closing ')'");
+    }
+}
+
+fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token) {
+    let precedence = get_rule(operator.get_type()).2;
+
+    let precedence = Precedence::try_from(precedence as u8 + 1u8).unwrap();
+
+    parse_precedence(tokens, chunk, precedence);
+
+    match operator.get_type() {
+        TokenType::Plus => emit_byte(chunk, Instruction::Add as u8, operator.get_line()),
+        TokenType::Minus => emit_byte(chunk, Instruction::Sub as u8, operator.get_line()),
+        TokenType::Star => emit_byte(chunk, Instruction::Mult as u8, operator.get_line()),
+        TokenType::Slash => emit_byte(chunk, Instruction::Divide as u8, operator.get_line()),
+        _ => return
+    }
+}
+
+/// Used to call function pointers for prefix and infix functions
+fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, precedence : Precedence) {
+    // most likely begins by popping from tokens and receiving an element such as '(' or 'number'
+    let Some(token) = tokens.next() else {
+        return
+    };
+
+    let prefix_rule = get_rule(token.get_type()).0;
+
+    if let None = prefix_rule {
+        error_at(&token, "Expected expression");
+        return
+    }
+
+    let prefix_func = prefix_rule.unwrap();
+
+    prefix_func(tokens, chunk, &token);
+
+    while let Some(token) = tokens.peek() {
+        if precedence as u8 <= (get_rule(token.get_type()).2 as u8) {
+            let token = tokens.next().unwrap();
+
+            if let Some(infix_func) = get_rule(token.get_type()).1 {
+                infix_func(tokens, chunk, &token);
+            }
+        } else {
+            break
+        }
+    }
+}
+
+pub fn error_at(token : &Token, message : &'static str) {
+    eprintln!("[line {}] Error {}", token.get_line(), message);
+
+    if let TokenType::EoF = token.get_type() {
+        eprint!(" at end")
+    } else if let TokenType::Error = token.get_type() {
+
+    } else {
+        eprint!(" at {}", token.get_lexeme())
+    }
+}
+
+fn number(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+    if let TokenType::Number(n) = token.get_type() {
+        emit_constant(chunk, Value::Number(n.clone()), token.get_line());
+    }
+}
+
+fn emit_byte(chunk : *mut Chunk, byte : u8, line : usize) {
+    if !chunk.is_null() {
+        unsafe {
+            (*chunk).write_chunk(byte, line);
+        }
+    }
+}
+
+pub fn emit_bytes(chunk : *mut Chunk, byte_1 : u8, byte_2 : u8, line : usize) {
+    emit_byte(chunk, byte_1, line);
+    emit_byte(chunk, byte_2, line);
+}
+
+fn emit_constant(chunk : *mut Chunk, value : Value, line : usize) {
+    emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, value), line);
+}
+
+fn make_constant(chunk : *mut Chunk, value : Value) -> u8 {
+    unsafe {
+        let index = (*chunk).add_constant(value);
+
+        if index as u8 > u8::MAX {
+            panic!("Too many constants in one chunk")
+        }
+
+        index as u8
+    }
+}
+
+pub fn get_rule(t : &TokenType) -> &Rule {
+    &RULES[t.get_index() as usize]
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy)]
+pub enum Precedence {
+    None,
+    Assignment,
+    Or,
+    And,
+    Equality,
+    Comparison,
+    Term,
+    Factor,
+    Unary,
+    Call,
+    Primary
+}
+
+impl TryFrom<u8> for Precedence {
+    type Error = u8;
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0x00 => Ok(Precedence::None),
+            0x01 => Ok(Precedence::Assignment),
+            0x02 => Ok(Precedence::Or),
+            0x03 => Ok(Precedence::And),
+            0x04 => Ok(Precedence::Equality),
+            0x05 => Ok(Precedence::Comparison),
+            0x06 => Ok(Precedence::Term),
+            0x07 => Ok(Precedence::Factor),
+            0x08 => Ok(Precedence::Unary),
+            0x09 => Ok(Precedence::Call),
+            0x0a => Ok(Precedence::Primary),
+            _=> todo!()
+        }
+    }
+
+}
