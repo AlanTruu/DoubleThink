@@ -85,6 +85,7 @@ impl VM {
 
             match byte {
                 0x00 => {
+                    println!("Running return");
                     let val_or_none = self.stack.pop();
 
                     if let Some(val) = val_or_none {
@@ -100,9 +101,11 @@ impl VM {
                     }
                 }
                 0x02 => {
+                    println!("Running negation");
                     let value_or_none = self.stack.pop();
 
                     if let Some(Value::Number(f)) = value_or_none {
+                        println!("Negated value");
                         self.stack.push(Value::Number(-f));
                     }
                 }

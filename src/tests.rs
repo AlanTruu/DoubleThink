@@ -31,7 +31,6 @@ fn test_vm() {
     let test_line = "1 + (3*4);";
 
     let mut vm = VM::new();
-
-
+    
     assert_matches!(vm.interpret(test_line), InterpretResult::Ok)
 }

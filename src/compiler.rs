@@ -87,7 +87,7 @@ impl Compiler {
         }
 
         self.end_compiler(chunk);
-        HAS_ERROR.load(Relaxed)
+        !HAS_ERROR.load(Relaxed)
     }
 
     fn end_compiler(&mut self, chunk : *mut Chunk) {
@@ -173,12 +173,12 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
 
 pub fn error_at(token : &Token, message : &'static str) {
 
+    // skip error reporting if the compiler has already detected an error
     if !HAS_ERROR.load(Relaxed) {
         HAS_ERROR.swap(true, Relaxed);
     } else {
         return
     }
-
 
     eprintln!("[line {}] Error at {} : {}", token.get_line(), token.get_lexeme(), message);
 
