@@ -2,11 +2,12 @@ use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
-
-use std::clone;
-use std::u8::MAX;
 use std::vec::IntoIter;
 use std::iter::Peekable;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
+
+static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 
 type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Precedence);
 
@@ -77,25 +78,19 @@ impl Compiler {
     }
 
     pub fn compile(&mut self, chunk : *mut Chunk) -> bool {
-        let mut error_less = true;
-        let mut panic_mode = false;
-
-        let mut prev : Option<Token> = None;
-
         loop {
-            println!("LOOPING");
             if let None = self.tokens.peek() {
                 break;
             }
 
             expression(&mut self.tokens, chunk);
         }
+
         self.end_compiler(chunk);
-        error_less
+        HAS_ERROR.load(Relaxed)
     }
 
     fn end_compiler(&mut self, chunk : *mut Chunk) {
-        println!("ENDING COMPILER");
         emit_byte(chunk, Instruction::Ret as u8, 67);
         unsafe {
             disassemble_chunk(&*chunk, "DEBUG CHUNK");
@@ -148,10 +143,14 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
         return
     };
 
+    if let TokenType::Error = token.get_type() {
+        error_at(&token, "Something went wrong");
+    }
+
     let prefix_rule = get_rule(token.get_type()).0;
 
     if let None = prefix_rule {
-        error_at(&token, "Expected expression");
+        // error_at(&token, "Expected expression");
         return
     }
 
@@ -173,7 +172,15 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
 }
 
 pub fn error_at(token : &Token, message : &'static str) {
-    eprintln!("[line {}] Error {}", token.get_line(), message);
+
+    if !HAS_ERROR.load(Relaxed) {
+        HAS_ERROR.swap(true, Relaxed);
+    } else {
+        return
+    }
+
+
+    eprintln!("[line {}] Error at {} : {}", token.get_line(), token.get_lexeme(), message);
 
     if let TokenType::EoF = token.get_type() {
         eprint!(" at end")
@@ -184,7 +191,7 @@ pub fn error_at(token : &Token, message : &'static str) {
     }
 }
 
-fn number(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+fn number(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
     if let TokenType::Number(n) = token.get_type() {
         emit_constant(chunk, Value::Number(n.clone()), token.get_line());
     }

@@ -54,7 +54,6 @@ impl VM {
             self.ip = (*chunk).get_code().as_ptr();
             self.base = self.ip;
             self.end = self.ip.add((*chunk).get_code().len());
-            println!("VM memory assigned");
         }
 
         let result = self.run();
@@ -66,8 +65,6 @@ impl VM {
     }
 
     pub fn run(&mut self) -> InterpretResult {
-        println!("Virtual machine run initiated");
-
         loop {
             for val in &self.stack {
                 println!("Stack slot [{}]", val)
@@ -169,6 +166,7 @@ impl VM {
     }
 }
 
+#[derive(Debug)]
 pub enum InterpretResult {
     Ok,
     CompileError,

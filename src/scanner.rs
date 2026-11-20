@@ -1,4 +1,4 @@
-use crate::{chunks::DEFAULT_CAPACITY, scanner::TokenType::{LeftBrace, LeftParen, RightBrace, RightParen}};
+use crate::{chunks::DEFAULT_CAPACITY};
 
 #[repr(u8)]
 #[derive(Debug)]

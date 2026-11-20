@@ -3,7 +3,7 @@ use std::assert_matches;
 use crate::compiler::{self, Compiler};
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
-use crate::vm::VM;
+use crate::vm::{InterpretResult, VM};
 
 #[test]
 fn test_scanner() {
@@ -31,5 +31,7 @@ fn test_vm() {
     let test_line = "1 + (3*4);";
 
     let mut vm = VM::new();
-    vm.interpret(test_line);
+
+
+    assert_matches!(vm.interpret(test_line), InterpretResult::Ok)
 }

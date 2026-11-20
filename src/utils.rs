@@ -11,8 +11,7 @@ pub fn run_file(path : PathBuf) -> ExitCode  {
     };
 
     let mut vm = VM::new();
-
-
+    
     match vm.interpret(&source) {
         InterpretResult::CompileError => ExitCode::from(65),
         InterpretResult::RuntimeError => ExitCode::from(70),
