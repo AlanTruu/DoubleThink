@@ -11,50 +11,47 @@ static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 
 type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Precedence);
 
-const RULES : [Rule ; 43] = [
-    (Some(grouping), None,Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (Some(unary), Some(binary), Precedence::Term),
-    (None, Some(binary), Precedence::Term),
-    (None, None, Precedence::None),
-    (None, Some(binary), Precedence::Factor),
-    (None, Some(binary), Precedence::Factor),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (Some(number), None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
-    (None, None, Precedence::None),
+const RULES : [Rule ; 40] = [
+    (Some(grouping), None,Precedence::None), // left paren
+    (None, None, Precedence::None), // right paren
+    (None, None, Precedence::None), // left brace
+    (None, None, Precedence::None), // right brace
+    (None, None, Precedence::None), // comma
+    (None, None, Precedence::None), // dot
+    (Some(unary), Some(binary), Precedence::Term), // minus
+    (None, Some(binary), Precedence::Term), // plus
+    (None, None, Precedence::None), //semicolon
+    (None, Some(binary), Precedence::Factor), // slash
+    (None, Some(binary), Precedence::Factor), // star
+    (Some(unary), None, Precedence::None), // bang
+    (None, Some(binary), Precedence::Equality), // bang equal
+    (None, None, Precedence::None), // equal
+    (None, Some(binary), Precedence::Equality), // equal equal
+    (None, Some(binary), Precedence::Comparison), // greater
+    (None, Some(binary), Precedence::Comparison), // greater equal
+    (None, Some(binary), Precedence::Comparison), // less
+    (None, Some(binary), Precedence::Comparison), // less equal
+    (None, None, Precedence::None), // identifier
+    (None, None, Precedence::None), // string
+    (Some(number), None, Precedence::None), // number
+    (None, None, Precedence::None), // and
+    (None, None, Precedence::None), // class
+    (None, None, Precedence::None), // otherwise
+    (Some(literal), None, Precedence::None), // thoughtCrime
+    (None, None, Precedence::None), // for
+    (None, None, Precedence::None), // func
+    (None, None, Precedence::None), // on
+    (Some(literal), None, Precedence::None), // Nil
+    (None, None, Precedence::None), // or
+    (None, None, Precedence::None), // redact
+    (None, None, Precedence::None), // return
+    (None, None, Precedence::None),// super
+    (None, None, Precedence::None), // this
+    (Some(literal), None, Precedence::None), // truth
+    (None, None, Precedence::None), // Var
+    (None, None, Precedence::None), //While
+    (None, None, Precedence::None), // Error
+    (None, None, Precedence::None), // EOF
 ];
 
 pub struct Compiler {
@@ -108,6 +105,7 @@ fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
 
     match operator.get_type() {
         TokenType::Minus => emit_byte(chunk, Instruction::Negate as u8, operator.get_line()),
+        TokenType::Bang => emit_byte(chunk, Instruction::Not as u8, operator.get_line()),
         _ => todo!()
     }
 }
@@ -125,6 +123,7 @@ fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
 
     let precedence = Precedence::try_from(precedence as u8 + 1u8).unwrap();
 
+    // Consumes the next token after the operator
     parse_precedence(tokens, chunk, precedence);
 
     match operator.get_type() {
@@ -132,6 +131,21 @@ fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
         TokenType::Minus => emit_byte(chunk, Instruction::Sub as u8, operator.get_line()),
         TokenType::Star => emit_byte(chunk, Instruction::Mult as u8, operator.get_line()),
         TokenType::Slash => emit_byte(chunk, Instruction::Divide as u8, operator.get_line()),
+        TokenType::BangEqual => emit_bytes(chunk, Instruction::Equal as u8, Instruction::Not as u8, operator.get_line()),
+        TokenType::EqualEqual => emit_byte(chunk, Instruction::Equal as u8, operator.get_line()),
+        TokenType::Greater => emit_byte(chunk, Instruction::Greater as u8, operator.get_line()),
+        TokenType::GreaterEqual => emit_bytes(chunk, Instruction::Less as u8, Instruction::Not as u8, operator.get_line()),
+        TokenType::Less => emit_byte(chunk, Instruction::Less as u8, operator.get_line()),
+        TokenType::LessEqual => emit_bytes(chunk, Instruction::Greater as u8, Instruction::Not as u8, operator.get_line()),
+        _ => return
+    }
+}
+
+fn literal(_tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+    match token.get_type() {
+        TokenType::ThoughtCrime => emit_byte(chunk, Instruction::Tc as u8, token.get_line()),
+        TokenType::Nil => emit_byte(chunk, Instruction::Nil as u8, token.get_line()),
+        TokenType::Truth => emit_byte(chunk, Instruction::Truth as u8, token.get_line()),
         _ => return
     }
 }
@@ -139,15 +153,15 @@ fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
 /// Used to call function pointers for prefix and infix functions
 fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, precedence : Precedence) {
     // most likely begins by popping from tokens and receiving an element such as '(' or 'number'
-    let Some(token) = tokens.next() else {
+    let Some(item) = tokens.next() else {
         return
     };
 
-    if let TokenType::Error = token.get_type() {
-        error_at(&token, "Something went wrong");
+    if let TokenType::Error = item.get_type() {
+        error_at(&item, "Something went wrong");
     }
 
-    let prefix_rule = get_rule(token.get_type()).0;
+    let prefix_rule = get_rule(item.get_type()).0;
 
     if let None = prefix_rule {
         // error_at(&token, "Expected expression");
@@ -156,13 +170,19 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
 
     let prefix_func = prefix_rule.unwrap();
 
-    prefix_func(tokens, chunk, &token);
+    prefix_func(tokens, chunk, &item);
 
     while let Some(token) = tokens.peek() {
+        // DEBUGGING!
+        // let new_rule = get_rule(token.get_type()).2;
+        // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
+
         if precedence as u8 <= (get_rule(token.get_type()).2 as u8) {
             let token = tokens.next().unwrap();
 
             if let Some(infix_func) = get_rule(token.get_type()).1 {
+                // DEBUGGING!
+                // println!("For token {:?} with precedence {:?} got infix_func {:?} with token {:?}", item, precedence, infix_func, token);
                 infix_func(tokens, chunk, &token);
             }
         } else {

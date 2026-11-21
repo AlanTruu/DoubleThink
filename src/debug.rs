@@ -25,11 +25,18 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
     match code {
         0x00 => simple_instruction("OP_RETURN", offset),
         0x01 => constant_instruction("OP_CONSTANT", offset, chunk),
-        0x02 => simple_instruction("OP NEGATE", offset),
-        0x03 => simple_instruction("OP ADD", offset),
-        0x04 => simple_instruction("OP SUB", offset),
-        0x05 => simple_instruction("OP MULT", offset),
-        0x06 => simple_instruction("OP DIVIDE", offset),
+        0x02 => simple_instruction("OP_NEGATE", offset),
+        0x03 => simple_instruction("OP_ADD", offset),
+        0x04 => simple_instruction("OP_SUB", offset),
+        0x05 => simple_instruction("OP_MULT", offset),
+        0x06 => simple_instruction("OP_DIVIDE", offset),
+        0x07 => simple_instruction("OP_NIL", offset),
+        0x08 => simple_instruction("OP_TRUTH", offset),
+        0x09 => simple_instruction("OP_TC", offset),
+        0x0a => simple_instruction("OP_BANG", offset),
+        0x0b => simple_instruction("OP_EQUAL", offset),
+        0x0c => simple_instruction("OP_GREATER", offset),
+        0x0d => simple_instruction("OP_LESS", offset),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;

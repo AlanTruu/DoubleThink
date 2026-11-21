@@ -11,18 +11,31 @@ pub enum Instruction {
     Add = 0x03,
     Sub = 0x04,
     Mult = 0x05,
-    Divide = 0x06
+    Divide = 0x06,
+    Nil = 0x07,
+    Truth = 0x08,
+    Tc = 0x09,
+    Not = 0x0a,
+    Equal = 0x0b,
+    Greater = 0x0c,
+    Less = 0x0d
+    
 }
 
 #[derive(Clone, Debug)]
 pub enum Value {
-    Number(f64)
+    Number(f64),
+    Bool(bool),
+    Nil
 }
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Value::Number(n) => write!(f, "{}", n)
+            Value::Number(n) => write!(f, "{}", n),
+            Value::Bool(true) => write!(f, "truth"),
+            Value::Bool(false) => write!(f, "thoughtCrime"),
+            Value::Nil => write!(f, "Nil")
         }
     }
 }
