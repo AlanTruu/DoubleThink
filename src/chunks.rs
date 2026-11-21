@@ -19,14 +19,15 @@ pub enum Instruction {
     Equal = 0x0b,
     Greater = 0x0c,
     Less = 0x0d
-    
+
 }
 
 #[derive(Clone, Debug)]
 pub enum Value {
     Number(f64),
     Bool(bool),
-    Nil
+    Nil,
+    String(String)
 }
 
 impl fmt::Display for Value {
@@ -35,7 +36,8 @@ impl fmt::Display for Value {
             Value::Number(n) => write!(f, "{}", n),
             Value::Bool(true) => write!(f, "truth"),
             Value::Bool(false) => write!(f, "thoughtCrime"),
-            Value::Nil => write!(f, "Nil")
+            Value::Nil => write!(f, "Nil"),
+            Value::String(s) => write!(f, "{}", s)
         }
     }
 }

@@ -69,7 +69,7 @@ impl TokenType {
             TokenType::Star => 10,
             TokenType::Bang => 11,
             TokenType::BangEqual => 12,
-            TokenType::Equal => 13, 
+            TokenType::Equal => 13,
             TokenType::EqualEqual => 14,
             TokenType::Greater => 15,
             TokenType::GreaterEqual => 16,

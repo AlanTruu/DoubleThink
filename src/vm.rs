@@ -113,8 +113,13 @@ impl VM {
                 }
                 // Add
                 0x03 => {
-                    if let Some(Value::Number(b)) = self.stack.pop() && let Some(Value::Number(a)) = self.stack.pop() {
+                    let (b, a) = (self.stack.pop(), self.stack.pop());
+
+                    if let Some(Value::Number(b)) = b && let Some(Value::Number(a)) = a {
                         self.stack.push(Value::Number(a + b));
+                    } else if let Some(Value::String(s_2)) = b && let Some(Value::String(mut s_1)) = a {
+                        s_1.push_str(&s_2);
+                        self.stack.push(Value::String(s_1));
                     } else {
                         return InterpretResult::RuntimeError
                     }
@@ -250,6 +255,7 @@ fn vals_equal(val_a : &Value, val_b : &Value) -> bool {
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Nil, _) => true,
         (Value::Number(a), Value::Number(b)) => a == b,
+        (Value::String(s_1), Value::String(s_2)) => s_1 == s_2,
         _ => false
     }
 }

@@ -12,7 +12,7 @@ static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Precedence);
 
 const RULES : [Rule ; 40] = [
-    (Some(grouping), None,Precedence::None), // left paren
+    (Some(grouping), None, Precedence::None), // left paren
     (None, None, Precedence::None), // right paren
     (None, None, Precedence::None), // left brace
     (None, None, Precedence::None), // right brace
@@ -32,7 +32,7 @@ const RULES : [Rule ; 40] = [
     (None, Some(binary), Precedence::Comparison), // less
     (None, Some(binary), Precedence::Comparison), // less equal
     (None, None, Precedence::None), // identifier
-    (None, None, Precedence::None), // string
+    (Some(string), None, Precedence::None), // string
     (Some(number), None, Precedence::None), // number
     (None, None, Precedence::None), // and
     (None, None, Precedence::None), // class
@@ -153,7 +153,7 @@ fn literal(_tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk
 /// Used to call function pointers for prefix and infix functions
 fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, precedence : Precedence) {
     // most likely begins by popping from tokens and receiving an element such as '(' or 'number'
-    let Some(item) = tokens.next() else {
+    let Some(mut item) = tokens.next() else {
         return
     };
 
@@ -170,7 +170,7 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
 
     let prefix_func = prefix_rule.unwrap();
 
-    prefix_func(tokens, chunk, &item);
+    prefix_func(tokens, chunk, &mut item);
 
     while let Some(token) = tokens.peek() {
         // DEBUGGING!
@@ -178,12 +178,12 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
         // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
 
         if precedence as u8 <= (get_rule(token.get_type()).2 as u8) {
-            let token = tokens.next().unwrap();
+            let mut token = tokens.next().unwrap();
 
             if let Some(infix_func) = get_rule(token.get_type()).1 {
                 // DEBUGGING!
                 // println!("For token {:?} with precedence {:?} got infix_func {:?} with token {:?}", item, precedence, infix_func, token);
-                infix_func(tokens, chunk, &token);
+                infix_func(tokens, chunk, &mut token);
             }
         } else {
             break
@@ -208,6 +208,12 @@ pub fn error_at(token : &Token, message : &'static str) {
 
     } else {
         eprint!(" at {}", token.get_lexeme())
+    }
+}
+
+fn string(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+    if let TokenType::String(s) = token.get_type() {
+        emit_constant(chunk, Value::String(s.clone()), token.get_line());
     }
 }
 
