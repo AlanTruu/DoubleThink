@@ -1,5 +1,7 @@
 use std::ptr;
 use std::mem::discriminant;
+use ustr::Ustr;
+
 use crate::chunks::{Chunk, Value};
 use crate::compiler::Compiler;
 use crate::debug::disassemble_instruction;
@@ -75,7 +77,17 @@ impl VM {
                 disassemble_instruction(&*self.chunk, self.ip.offset_from(self.base) as usize);
             }
 
-            let byte_or_none = self.read_byte();
+            let (byte_or_none, offset) = self.read_byte();
+
+            let index_or_none = unsafe {
+                (*self.chunk).get_lines().get(offset)
+            };
+
+            // search for line number given byte offset
+            let index = match index_or_none {
+                Some(idx) => *idx,
+                _=> 99
+            };
 
             if let None = byte_or_none {
                 break;
@@ -86,11 +98,7 @@ impl VM {
             match byte {
                 // return
                 0x00 => {
-                    let val_or_none = self.stack.pop();
-
-                    if let Some(val) = val_or_none {
-                        println!("{}", val);
-                    }
+                    return InterpretResult::Ok
                 }
                 // constant
                 0x01 => {
@@ -108,7 +116,7 @@ impl VM {
                     if let Some(Value::Number(f)) = value_or_none {
                         self.stack.push(Value::Number(-f));
                     } else {
-                        return InterpretResult::RuntimeError
+                        return InterpretResult::RuntimeError("No value to pop", index)
                     }
                 }
                 // Add
@@ -117,39 +125,58 @@ impl VM {
 
                     if let Some(Value::Number(b)) = b && let Some(Value::Number(a)) = a {
                         self.stack.push(Value::Number(a + b));
-                    } else if let Some(Value::String(s_2)) = b && let Some(Value::String(mut s_1)) = a {
-                        s_1.push_str(&s_2);
-                        self.stack.push(Value::String(s_1));
-                    } else {
-                        return InterpretResult::RuntimeError
+                    } else if let Some(Value::String(s_2)) = b && let Some(Value::String(s_1)) = a {
+                        let mut new_string = s_1.as_str().to_owned();
+                        new_string.push_str(&s_2);
+                        self.stack.push(Value::String(Ustr::from(&new_string)));
+                    } else if let Some(_) = b && let Some(_) = a {
+                        return InterpretResult::RuntimeError("Cannot add values of differing types", index)
+                    }
+                    else {
+                        return InterpretResult::RuntimeError("No values to add", index)
                     }
                 }
                 // Sub
                 0x04 => {
-                    if let Some(Value::Number(b)) = self.stack.pop() && let Some(Value::Number(a)) = self.stack.pop() {
+                    let (b, a) = (self.stack.pop(), self.stack.pop());
+
+                    if let Some(Value::Number(b)) = b && let Some(Value::Number(a)) = a {
                         self.stack.push(Value::Number(a - b));
-                    } else {
-                        return InterpretResult::RuntimeError
+                    } else if let Some(_) = b && let Some(_) = a {
+                        return InterpretResult::RuntimeError("Cannot subtract values", index)
+                    }
+                    else {
+                        return InterpretResult::RuntimeError("No values to subtract", index)
                     }
                 }
                 // Mult
                 0x05 => {
-                    if let Some(Value::Number(b)) = self.stack.pop() && let Some(Value::Number(a)) = self.stack.pop() {
+                    let (b, a) = (self.stack.pop(), self.stack.pop());
+
+                    if let Some(Value::Number(b)) = b && let Some(Value::Number(a)) = a {
                         self.stack.push(Value::Number(a * b));
-                    } else {
-                        return InterpretResult::RuntimeError
+                    } else if let Some(_) = b && let Some(_) = a {
+                        return InterpretResult::RuntimeError("Cannot multiply values of differing types", index)
+                    }
+                    else {
+                        return InterpretResult::RuntimeError("No values to multiply", index)
                     }
                 }
                 // Divide
                 0x06 => {
-                    if let Some(Value::Number(b)) = self.stack.pop() && let Some(Value::Number(a)) = self.stack.pop() {
+                    let (b, a) = (self.stack.pop(), self.stack.pop());
+
+                    if let Some(Value::Number(b)) = b && let Some(Value::Number(a)) = a {
                         if b == 0.0 {
-                            return InterpretResult::RuntimeError
+                            return InterpretResult::RuntimeError("Cannot divide by 0", index)
                         }
 
                         self.stack.push(Value::Number(a / b));
-                    } else {
-                        return InterpretResult::RuntimeError
+                    } else if let Some(_) = b && let Some(_) = a {
+                        return InterpretResult::RuntimeError("Cannot divide values of differing types", index)
+                    }
+                    else {
+                        return InterpretResult::RuntimeError("No values to divide", index);
                     }
                 }
                 // Nil
@@ -176,7 +203,7 @@ impl VM {
                     if let Some(val_b) = self.stack.pop() && let Some(val_a) = self.stack.pop() {
                         self.stack.push(Value::Bool(vals_equal(&val_a, &val_b)));
                     } else {
-                        return InterpretResult::RuntimeError
+                        return InterpretResult::RuntimeError("No values to compare", index)
                     }
                 }
                 // Greater
@@ -184,7 +211,7 @@ impl VM {
                     if let Some(Value::Number(b)) = self.stack.pop() && let Some(Value::Number(a)) = self.stack.pop() {
                         self.stack.push(Value::Bool(a > b));
                     } else {
-                        return InterpretResult::RuntimeError
+                        return InterpretResult::RuntimeError("No values to compare", index)
                     }
                 }
                 // Less
@@ -192,10 +219,21 @@ impl VM {
                     if let Some(Value::Number(b)) = self.stack.pop() && let Some(Value::Number(a)) = self.stack.pop() {
                         self.stack.push(Value::Bool(a < b));
                     } else {
-                        return InterpretResult::RuntimeError
+                        return InterpretResult::RuntimeError("No values to compare", index)
                     }
                 }
-                _ => return InterpretResult::RuntimeError
+                // redact
+                0x0e => {
+                    if let Some(val) = self.stack.pop() {
+                        println!("{}", val)
+                    } else {
+                        println!("");
+                    }
+                }
+                0x0f => {
+                    self.stack.pop();
+                }
+                _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }
         InterpretResult::Ok
@@ -205,7 +243,7 @@ impl VM {
         unsafe {
             let index_or_none = self.read_byte();
 
-            if let Some(index) = index_or_none {
+            if let (Some(index), _) = index_or_none {
                 (*self.chunk).get_values().get(index as usize)
             } else {
                 None
@@ -213,21 +251,24 @@ impl VM {
         }
     }
 
-    pub fn read_byte(&mut self) -> Option<u8> {
+    /// Returns a byte and its line number
+    pub fn read_byte(&mut self) -> (Option<u8>, usize) {
         if !self.chunk.is_null() {
             unsafe {
                 if self.ip == self.end {
-                    return None
+                    return (None, 0)
                 }
+
+                let index = self.ip.offset_from(self.base) as usize;
 
                 let byte = *self.ip;
 
                 self.ip = self.ip.add(1);
 
-                return Some(byte)
+                return (Some(byte), index)
             }
         }
-        None
+        (None, 0)
     }
 }
 
@@ -235,7 +276,7 @@ impl VM {
 pub enum InterpretResult {
     Ok,
     CompileError,
-    RuntimeError
+    RuntimeError(&'static str, usize)
 }
 
 fn is_truthy(val : &Value) -> bool {
@@ -257,5 +298,11 @@ fn vals_equal(val_a : &Value, val_b : &Value) -> bool {
         (Value::Number(a), Value::Number(b)) => a == b,
         (Value::String(s_1), Value::String(s_2)) => s_1 == s_2,
         _ => false
+    }
+}
+
+pub fn report_runtime_err(err : &InterpretResult) {
+    if let InterpretResult::RuntimeError(msg, line) = err {
+        eprintln!("[line {}] Runtime error : {}", line, msg);
     }
 }

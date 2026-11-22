@@ -37,6 +37,8 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x0b => simple_instruction("OP_EQUAL", offset),
         0x0c => simple_instruction("OP_GREATER", offset),
         0x0d => simple_instruction("OP_LESS", offset),
+        0x0e => simple_instruction("OP_REDACT", offset),
+        0x0f => simple_instruction("OP_POP", offset),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;

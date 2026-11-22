@@ -80,7 +80,7 @@ impl Compiler {
                 break;
             }
 
-            expression(&mut self.tokens, chunk);
+            declaration(&mut self.tokens, chunk);
         }
 
         self.end_compiler(chunk);
@@ -98,6 +98,40 @@ impl Compiler {
 
 fn expression(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
     parse_precedence(tokens, chunk, Precedence::Assignment);
+}
+
+fn declaration(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
+    statement(tokens, chunk);
+}
+
+fn statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
+    if let Some(redact_token) = tokens.next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
+        redact_statement(tokens, chunk, &redact_token);
+    } else {
+        expression_statement(tokens, chunk);
+    }
+}
+
+fn expression_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
+    expression(tokens, chunk);
+
+    if let Some(semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
+        emit_byte(chunk, Instruction::Pop as u8, semicolon.get_line());
+    } else {
+        eprintln!("Expected semicolon after expression statement");
+    }
+
+}
+
+fn redact_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, redact_token : &Token) {
+    expression(tokens, chunk);
+
+    let Some(_semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
+        error_at(redact_token, "expected ';' after value");
+        return
+    };
+
+    emit_byte(chunk, Instruction::Redact as u8, redact_token.get_line());
 }
 
 fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token) {

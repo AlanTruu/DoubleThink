@@ -1,4 +1,5 @@
 use crate::{chunks::DEFAULT_CAPACITY};
+use ustr::{Ustr, ustr, ustr as u};
 
 #[repr(u8)]
 #[derive(Debug)]
@@ -28,8 +29,8 @@ pub enum TokenType {
     LessEqual = 18,
 
     // Literals
-    Identifier(String) = 19,
-    String(String) = 20,
+    Identifier(Ustr) = 19,
+    String(Ustr) = 20,
     Number(f64) = 21,
 
     // keywords
@@ -103,12 +104,12 @@ impl TokenType {
 #[derive(Debug)]
 pub struct Token {
     t : TokenType,
-    lexeme : String,
+    lexeme : Ustr,
     line : usize
 }
 
 impl Token {
-    pub fn new(t: TokenType, lexeme : String, line : usize) -> Self {
+    pub fn new(t: TokenType, lexeme : Ustr, line : usize) -> Self {
         Self {
             t,
             lexeme,
@@ -141,46 +142,46 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
             };
 
             let (t, lexeme) = match c {
-                '(' => (TokenType::LeftParen, c.to_string()),
-                ')' =>( TokenType::RightParen, c.to_string()),
-                '{' => (TokenType::LeftBrace, c.to_string()),
-                '}' => (TokenType::RightBrace, c.to_string()),
-                ',' => (TokenType::Comma, c.to_string()),
-                '.' => (TokenType::Dot, c.to_string()),
-                '-' =>( TokenType::Minus, c.to_string()),
-                '+' => (TokenType::Plus, c.to_string()),
-                ';' => (TokenType::Semicolon, c.to_string()),
-                '*' => (TokenType::Star, c.to_string()),
+                '(' => (TokenType::LeftParen, Ustr::from("(")),
+                ')' =>( TokenType::RightParen, Ustr::from(")")),
+                '{' => (TokenType::LeftBrace, Ustr::from("{")),
+                '}' => (TokenType::RightBrace, Ustr::from("}")),
+                ',' => (TokenType::Comma, Ustr::from(",")),
+                '.' => (TokenType::Dot, Ustr::from(".")),
+                '-' =>( TokenType::Minus, Ustr::from("-")),
+                '+' => (TokenType::Plus, Ustr::from("+")),
+                ';' => (TokenType::Semicolon, Ustr::from(";")),
+                '*' => (TokenType::Star, Ustr::from("*")),
                 '!' => {
                     if let Some(ch) = chars.peek() && *ch == '='{
                         chars.next(); //consume the equal sign
-                        (TokenType::BangEqual, "!=".to_string())
+                        (TokenType::BangEqual, Ustr::from("!="))
                     } else {
-                        (TokenType::Bang, "!".to_string())
+                        (TokenType::Bang, Ustr::from("!"))
                     }
                 },
                 '=' => {
                     if let Some(ch) = chars.peek() && *ch == '='{
                         chars.next();
-                        (TokenType::EqualEqual, "==".to_string())
+                        (TokenType::EqualEqual,  Ustr::from("=="))
                     } else {
-                        (TokenType::Equal, "=".to_string())
+                        (TokenType::Equal, Ustr::from("="))
                     }
                 },
                 '<' => {
                     if let Some(ch) = chars.peek() && *ch == '='{
                         chars.next();
-                        (TokenType::LessEqual, "<=".to_string())
+                        (TokenType::LessEqual,  Ustr::from("<="))
                     } else {
-                        (TokenType::Less, "<".to_string())
+                        (TokenType::Less,  Ustr::from("<"))
                     }
                 },
                 '>' => {
                     if let Some(ch) = chars.peek() && *ch == '='{
                      chars.next();
-                     (TokenType::GreaterEqual, ">=".to_string())
+                     (TokenType::GreaterEqual,  Ustr::from(">="))
                     } else {
-                        (TokenType::Greater, ">".to_string())
+                        (TokenType::Greater,  Ustr::from(">"))
                     }
                 },
                 '/' => {
@@ -189,7 +190,7 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
                         break;
                     }
 
-                    (TokenType::Slash, "/".to_string())
+                    (TokenType::Slash, Ustr::from("/"))
                 },
                 ' ' | '\t' | '\r' => continue,
                 '\n' => break,
@@ -209,12 +210,12 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
                     // use closing flag to notify user that the string literal was never closed properly
                     // no multi-line strings in this interpreter, that would be a thoughtcrime
                     if !closing {
-                        tokens.push(Token::new(TokenType::Error, "Closing \" not found".to_string(), line_number + 1));
+                        tokens.push(Token::new(TokenType::Error, ustr("Closing \" not found"), line_number + 1));
                         continue
                     }
 
-                    let lexeme = str.clone();
-                    (TokenType::String(str), lexeme)
+                    let u_1 = Ustr::from(&str);
+                    (TokenType::String(u_1), u_1)
                 },
                 'a'..='z' | 'A'..='Z' => {
                     let mut str = String::from(c);
@@ -223,9 +224,10 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
                         let ch = chars.next().unwrap();
                         str.push(ch);
                     }
-                    let lexeme = str.clone();
 
-                    let token_type = match &lexeme as &str {
+                    let u_1 = Ustr::from(&str);
+
+                    let token_type = match u_1.as_str() {
                         "and" => TokenType::And,
                         "class" => TokenType::Class,
                         "otherwise" => TokenType::Otherwise,
@@ -242,10 +244,10 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
                         "for" => TokenType::For,
                         "func" => TokenType::Func,
                         "this" => TokenType::This,
-                        _ => TokenType::Identifier(lexeme)
+                        _ => TokenType::Identifier(u_1)
                     };
 
-                    (token_type, str)
+                    (token_type, u_1)
                 },
                 '0'..='9' => {
                     let mut num = String::from(c);
@@ -256,22 +258,22 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
                         num.push(digit);
                     }
 
-                    let lexeme = num.clone();
+                    let lexeme = Ustr::from(&num);
 
                     let float = num.parse::<f64>();
 
                     if let Ok(f) = float {
                         (TokenType::Number(f), lexeme)
                     } else {
-                        tokens.push(Token::new(TokenType::Error, "Not a valid number".to_string(), line_number+1));
+                        tokens.push(Token::new(TokenType::Error, ustr("Not a valid number"), line_number+1));
                         continue
                     }
                 },
-                _ => (TokenType::Error, c.to_string())
+                _ => (TokenType::Error, Ustr::from("Token error"))
             };
 
             if let TokenType::Error = t {
-                tokens.push(Token::new(TokenType::Error, "Unexpected character at line ".to_string(), line_number + 1));
+                tokens.push(Token::new(TokenType::Error, ustr("Unexpected character at line "), line_number + 1));
             }
 
             let token = Token::new(t, lexeme, line_number + 1);

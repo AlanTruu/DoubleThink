@@ -1,4 +1,5 @@
 use double_think::utils::{run_file, repl};
+use ustr::{Ustr, string_cache_iter};
 use std::env;
 
 fn main() {
@@ -10,36 +11,12 @@ fn main() {
     } else if args.len() == 2 {
         let path = &args[1];
         run_file(path.into());
+
+        // println!("Cache entries: {} Using {} bytes", ustr::num_entries(), ustr::total_allocated());
+        // for (index, str) in string_cache_iter().enumerate() {
+        //     println!("{} {}", index, str);
+        // }
     } else {
         println!("Usage: double_think [path]");
     }
-
-//     let mut chunk = Chunk::new();
-//     let index = chunk.add_constant(Value::Number(1.2));
-//     chunk.write_chunk(Instruction::Constant as u8, 67);
-//     chunk.write_chunk(index as u8, 67);
-//
-//     let index = chunk.add_constant(Value::Number(3.4));
-//     chunk.write_chunk(Instruction::Constant as u8, 123);
-//     chunk.write_chunk(index as u8, 123);
-//
-//     chunk.write_chunk(Instruction::Add as u8, 123);
-//
-//     let index = chunk.add_constant(Value::Number(5.6));
-//     chunk.write_chunk(Instruction::Constant as u8, 123);
-//     chunk.write_chunk(index as u8, 123);
-//
-//     chunk.write_chunk(Instruction::Divide as u8, 123);
-//     chunk.write_chunk(Instruction::Negate as u8, 67);
-//     chunk.write_chunk(Instruction::Ret as u8, 67);
-
-
-
-//     disassemble_chunk(&chunk, "test chunk");
-//
-//     let chunk_ptr : *const Chunk  = &chunk;
-//
-//     vm.interpret(chunk_ptr);
-
-
 }

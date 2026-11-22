@@ -1,5 +1,7 @@
 use std::fmt;
 
+use ustr::Ustr;
+
 pub const DEFAULT_CAPACITY : usize = 8;
 
 #[derive(Debug, Clone, Copy)]
@@ -18,8 +20,9 @@ pub enum Instruction {
     Not = 0x0a,
     Equal = 0x0b,
     Greater = 0x0c,
-    Less = 0x0d
-
+    Less = 0x0d,
+    Redact = 0x0e,
+    Pop = 0x0f
 }
 
 #[derive(Clone, Debug)]
@@ -27,7 +30,7 @@ pub enum Value {
     Number(f64),
     Bool(bool),
     Nil,
-    String(String)
+    String(Ustr)
 }
 
 impl fmt::Display for Value {

@@ -1,0 +1,3 @@
+redact 1 + 2;
+redact "Hello there";
+redact "SIX" + "SEVEN";

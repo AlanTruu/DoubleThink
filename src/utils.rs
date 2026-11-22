@@ -1,6 +1,7 @@
 use std::{fs, io, path::PathBuf, process::ExitCode};
 use crate::vm::InterpretResult;
 use crate::vm::VM;
+use crate::vm::report_runtime_err;
 
 pub fn run_file(path : PathBuf) -> ExitCode  {
     let res = fs::read_to_string(&path);
@@ -11,10 +12,15 @@ pub fn run_file(path : PathBuf) -> ExitCode  {
     };
 
     let mut vm = VM::new();
-    
-    match vm.interpret(&source) {
+
+    let result = vm.interpret(&source);
+
+    match result  {
         InterpretResult::CompileError => ExitCode::from(65),
-        InterpretResult::RuntimeError => ExitCode::from(70),
+        InterpretResult::RuntimeError(_, _) => {
+            report_runtime_err(&result);
+            ExitCode::from(70)
+        },
         _ => ExitCode::SUCCESS
     }
 }
