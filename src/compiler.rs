@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 
-type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token)>, Precedence);
+type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token, bool)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token, bool)>, Precedence);
 
 const RULES : [Rule ; 40] = [
     (Some(grouping), None, Precedence::None), // left paren
@@ -186,7 +186,7 @@ fn redact_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
     emit_byte(chunk, Instruction::Redact as u8, redact_token.get_line());
 }
 
-fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token) {
+fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
     parse_precedence(tokens, chunk, Precedence::Unary);
 
     match operator.get_type() {
@@ -196,7 +196,7 @@ fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
     }
 }
 
-fn grouping(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+fn grouping(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
     expression(tokens, chunk);
 
     if let None = tokens.next_if(|token| if let TokenType::RightParen = token.get_type() {true} else {false}) {
@@ -204,7 +204,7 @@ fn grouping(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chun
     }
 }
 
-fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token) {
+fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
     let precedence = get_rule(operator.get_type()).2;
 
     let precedence = Precedence::try_from(precedence as u8 + 1u8).unwrap();
@@ -227,7 +227,7 @@ fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
     }
 }
 
-fn literal(_tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+fn literal(_tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
     match token.get_type() {
         TokenType::ThoughtCrime => emit_byte(chunk, Instruction::Tc as u8, token.get_line()),
         TokenType::Nil => emit_byte(chunk, Instruction::Nil as u8, token.get_line()),
@@ -256,20 +256,26 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
 
     let prefix_func = prefix_rule.unwrap();
 
-    prefix_func(tokens, chunk, &mut item);
+    let can_assign = precedence <= Precedence::Assignment;
 
-    while let Some(token) = tokens.peek() {
+    prefix_func(tokens, chunk, &mut item, can_assign);
+
+    while let Some(item) = tokens.peek() {
         // DEBUGGING!
         // let new_rule = get_rule(token.get_type()).2;
         // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
 
-        if precedence as u8 <= (get_rule(token.get_type()).2 as u8) {
+        if precedence as u8 <= (get_rule(item.get_type()).2 as u8) {
             let mut token = tokens.next().unwrap();
 
             if let Some(infix_func) = get_rule(token.get_type()).1 {
                 // DEBUGGING!
                 // println!("For token {:?} with precedence {:?} got infix_func {:?} with token {:?}", item, precedence, infix_func, token);
-                infix_func(tokens, chunk, &mut token);
+                infix_func(tokens, chunk, &mut token, can_assign);
+
+                if let TokenType::Equal = token.get_type() && can_assign {
+                    error_at(&token, "Invalid assignment target");
+                }
             }
         } else {
             break
@@ -297,22 +303,28 @@ pub fn error_at(token : &Token, message : &'static str) {
     }
 }
 
-fn string(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+fn string(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
     if let TokenType::String(s) = token.get_type() {
         emit_constant(chunk, Value::String(s.clone()), token.get_line());
     }
 }
 
-fn variable(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
-    named_variable(chunk, token)
+fn variable(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+    named_variable(tokens, chunk, token, can_assign)
 }
 
-fn named_variable(chunk : *mut Chunk, name : &Token) {
+fn named_variable(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, name : &Token, can_assign : bool) {
     let index = make_constant(chunk, Value::Identifier(ustr(name.get_lexeme())));
-    emit_bytes(chunk, Instruction::GetGlobal as u8, index, name.get_line());
+
+    if let Some(equal_token) = tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) && can_assign {
+        expression(tokens, chunk);
+        emit_bytes(chunk, Instruction::SetGlobal as u8, index, name.get_line());
+    } else {
+        emit_bytes(chunk, Instruction::GetGlobal as u8, index, name.get_line());
+    }
 }
 
-fn number(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+fn number(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
     if let TokenType::Number(n) = token.get_type() {
         emit_constant(chunk, Value::Number(n.clone()), token.get_line());
     }
@@ -352,7 +364,7 @@ pub fn get_rule(t : &TokenType) -> &Rule {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub enum Precedence {
     None,
     Assignment,

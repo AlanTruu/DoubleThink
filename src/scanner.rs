@@ -1,5 +1,6 @@
-use crate::{chunks::DEFAULT_CAPACITY};
-use ustr::{Ustr, ustr, ustr as u};
+use crate::chunks::{DEFAULT_CAPACITY};
+use ustr::{Ustr, ustr};
+
 
 #[repr(u8)]
 #[derive(Debug)]

@@ -24,7 +24,8 @@ pub enum Instruction {
     Redact = 0x0e,
     Pop = 0x0f,
     DefGlobal = 0x10,
-    GetGlobal = 0x11
+    GetGlobal = 0x11,
+    SetGlobal = 0x12,
 }
 
 #[derive(Clone, Debug)]

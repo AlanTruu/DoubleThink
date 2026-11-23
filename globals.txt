@@ -7,3 +7,9 @@ redact breakfast;
 redact nein;
 redact num;
 
+num = 666;
+redact num;
+
+var uninit;
+uninit = "Initialized";
+redact uninit;

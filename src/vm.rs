@@ -261,6 +261,23 @@ impl VM {
                         return RuntimeError("Undefined variable", index)
                     }
                 }
+                // Set Global
+                0x12 => {
+                    let Some(Value::Identifier(i)) = self.read_constant() else {
+                        panic!("Expected identifier in constants")
+                    };
+
+                    let key = ustr(i);
+                    let Some(val) = self.stack.pop() else {
+                        return InterpretResult::RuntimeError("No value to assign", index)
+                    };
+
+                    if let Some(_old_value) = self.globals.get(&key) {
+                        self.globals.insert(key, val);
+                    } else {
+                        return InterpretResult::RuntimeError("Undefined variable", index)
+                    }
+                }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }
