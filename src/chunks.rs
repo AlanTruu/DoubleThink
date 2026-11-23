@@ -22,7 +22,9 @@ pub enum Instruction {
     Greater = 0x0c,
     Less = 0x0d,
     Redact = 0x0e,
-    Pop = 0x0f
+    Pop = 0x0f,
+    DefGlobal = 0x10,
+    GetGlobal = 0x11
 }
 
 #[derive(Clone, Debug)]
@@ -30,7 +32,8 @@ pub enum Value {
     Number(f64),
     Bool(bool),
     Nil,
-    String(Ustr)
+    String(Ustr),
+    Identifier(Ustr)
 }
 
 impl fmt::Display for Value {
@@ -40,7 +43,8 @@ impl fmt::Display for Value {
             Value::Bool(true) => write!(f, "truth"),
             Value::Bool(false) => write!(f, "thoughtCrime"),
             Value::Nil => write!(f, "Nil"),
-            Value::String(s) => write!(f, "{}", s)
+            Value::String(s) => write!(f, "{}", s),
+            Value::Identifier(u) => write!(f, "{}", u)
         }
     }
 }
@@ -77,6 +81,7 @@ impl Chunk {
         self.lines.push(line);
     }
 
+    /// Pushes a constant value and returns its index.
     pub fn add_constant(&mut self, value : Value) -> usize {
         self.values.push(value);
 

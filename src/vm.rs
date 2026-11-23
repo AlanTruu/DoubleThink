@@ -1,10 +1,11 @@
 use std::ptr;
 use std::mem::discriminant;
-use ustr::Ustr;
+use ustr::{Ustr, UstrMap, ustr};
 
 use crate::chunks::{Chunk, Value};
 use crate::compiler::Compiler;
 use crate::debug::disassemble_instruction;
+use crate::vm::InterpretResult::RuntimeError;
 
 const STACK_MAX : usize = 256;
 
@@ -14,6 +15,7 @@ pub struct VM {
     base : *const u8,
     end : *const u8,
     stack : Vec<Value>, /* Stack of values */
+    globals : UstrMap<Value>
 }
 
 impl VM {
@@ -23,7 +25,8 @@ impl VM {
             ip : ptr::null(),
             base : ptr::null(),
             end : ptr::null(),
-            stack : Vec::with_capacity(STACK_MAX)
+            stack : Vec::with_capacity(STACK_MAX),
+            globals : UstrMap::default()
         }
     }
 
@@ -230,8 +233,33 @@ impl VM {
                         println!("");
                     }
                 }
+                // Pop
                 0x0f => {
                     self.stack.pop();
+                }
+                // Define Global
+                0x10 => {
+                    let Some(Value::Identifier(i)) = self.read_constant() else {
+                        panic!("Expected identifier in constants")
+                    };
+
+                    let key = ustr(i);
+                    let val = self.stack.pop().unwrap();
+                    self.globals.insert(key, val);
+                }
+                // Get Global
+                0x11 => {
+                    let Some(Value::Identifier(i)) = self.read_constant() else {
+                        panic!("Expected identifier in constants")
+                    };
+
+                    let key = ustr(i);
+
+                    if let Some(val) = self.globals.get(&key) {
+                        self.stack.push(val.clone());
+                    } else {
+                        return RuntimeError("Undefined variable", index)
+                    }
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }

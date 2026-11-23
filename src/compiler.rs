@@ -1,3 +1,5 @@
+use ustr::ustr;
+
 use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
 use crate::scanner::init_scanner;
@@ -31,7 +33,7 @@ const RULES : [Rule ; 40] = [
     (None, Some(binary), Precedence::Comparison), // greater equal
     (None, Some(binary), Precedence::Comparison), // less
     (None, Some(binary), Precedence::Comparison), // less equal
-    (None, None, Precedence::None), // identifier
+    (Some(variable), None, Precedence::None), // identifier
     (Some(string), None, Precedence::None), // string
     (Some(number), None, Precedence::None), // number
     (None, None, Precedence::None), // and
@@ -101,7 +103,57 @@ fn expression(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Ch
 }
 
 fn declaration(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
-    statement(tokens, chunk);
+    if let Some(var_token) = tokens.next_if(|tok| if let TokenType::Var = tok.get_type() {true} else {false}) {
+        var_declaration(tokens, chunk, &var_token);
+    } else {
+        statement(tokens, chunk);
+    }
+
+
+    if HAS_ERROR.load(Relaxed) {
+        synchronize(tokens);
+    }
+}
+
+fn var_declaration(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, var_token : &Token) {
+    let Some(global) = tokens.next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+        error_at(var_token, "expect variable name");
+        return
+    };
+
+    let index = make_constant(chunk, Value::Identifier(ustr(global.get_lexeme())));
+
+    if let Some(_equal_token) = tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) {
+        expression(tokens, chunk);
+    } else {
+        emit_byte(chunk, Instruction::Nil as u8, var_token.get_line());
+    }
+
+    let Some(_semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
+        error_at(var_token, "expect ';' after variable declaration");
+        return
+    };
+
+    emit_bytes(chunk, Instruction::DefGlobal as u8, index, var_token.get_line());
+}
+
+fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
+    // reset error flag
+    HAS_ERROR.store(false, Relaxed);
+
+    while let Some(token) = tokens.next() {
+        if let TokenType::Semicolon = token.get_type() {
+            return
+        }
+
+        if let Some(token) = tokens.peek() {
+            match token.get_type() {
+                TokenType::Class | TokenType::Func | TokenType::Var | TokenType::For | TokenType::On | TokenType::While
+                | TokenType::Redact | TokenType::Return => return,
+                _=> ()
+            }
+        }
+    }
 }
 
 fn statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
@@ -117,8 +169,8 @@ fn expression_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk
 
     if let Some(semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
         emit_byte(chunk, Instruction::Pop as u8, semicolon.get_line());
-    } else {
-        eprintln!("Expected semicolon after expression statement");
+    } else if let Some(token) = tokens.peek() {
+        error_at(token, "Expected semicolon after expression statement");
     }
 
 }
@@ -198,7 +250,7 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
     let prefix_rule = get_rule(item.get_type()).0;
 
     if let None = prefix_rule {
-        // error_at(&token, "Expected expression");
+        error_at(&item, "Expected expression");
         return
     }
 
@@ -249,6 +301,15 @@ fn string(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk
     if let TokenType::String(s) = token.get_type() {
         emit_constant(chunk, Value::String(s.clone()), token.get_line());
     }
+}
+
+fn variable(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {
+    named_variable(chunk, token)
+}
+
+fn named_variable(chunk : *mut Chunk, name : &Token) {
+    let index = make_constant(chunk, Value::Identifier(ustr(name.get_lexeme())));
+    emit_bytes(chunk, Instruction::GetGlobal as u8, index, name.get_line());
 }
 
 fn number(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token) {

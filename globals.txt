@@ -1,0 +1,9 @@
+var beverage = "cafe au lait";
+var breakfast = "beignets with " + beverage;
+var nein;
+var num = 1337;
+
+redact breakfast;
+redact nein;
+redact num;
+
