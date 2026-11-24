@@ -278,6 +278,32 @@ impl VM {
                         return InterpretResult::RuntimeError("Undefined variable", index)
                     }
                 }
+                // Get Local
+                0x13 => {
+                    let (byte_or_none, _) = self.read_byte();
+
+                    let Some(byte) = byte_or_none else {
+                        return InterpretResult::RuntimeError("No bytes to read", index)
+                    };
+
+                    let Some(value) = self.stack.get(byte as usize) else {
+                        return InterpretResult::RuntimeError("No local value to read from stack", index)
+                    };
+
+                    self.stack.push(value.clone());
+                }
+                // Set Local
+                0x14 => {
+                    let (byte_or_none, _) = self.read_byte();
+
+                    let Some(byte) = byte_or_none else {
+                        return InterpretResult::RuntimeError("No bytes to read", index)
+                    };
+
+                    let top = self.stack.last().unwrap().clone();
+
+                    self.stack[byte as usize] = top;
+                }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }

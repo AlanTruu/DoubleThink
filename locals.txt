@@ -1,0 +1,12 @@
+var glob = 6;
+redact glob;
+{
+    var glob = 7;
+    redact glob;
+    var loc = "local variable";
+    glob = 8;
+    redact loc;
+    redact glob;
+}
+
+redact glob;

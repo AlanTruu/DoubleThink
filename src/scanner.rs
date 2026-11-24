@@ -3,7 +3,7 @@ use ustr::{Ustr, ustr};
 
 
 #[repr(u8)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TokenType {
 
     // Single character tokens
@@ -102,7 +102,7 @@ impl TokenType {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Token {
     t : TokenType,
     lexeme : Ustr,
@@ -118,8 +118,8 @@ impl Token {
         }
     }
 
-    pub fn get_lexeme(&self) -> &str {
-        &self.lexeme
+    pub fn get_lexeme(&self) -> Ustr {
+        self.lexeme
     }
 
     pub fn get_type(&self) -> &TokenType {

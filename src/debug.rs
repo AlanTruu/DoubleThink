@@ -16,7 +16,7 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
     };
 
     if offset > 0 && chunk.get_lines().get(offset) == chunk.get_lines().get(offset - 1) {
-        print!("{:04x}  |", code);
+        print!("{:04x} |", code);
         print!(" ");
     } else {
         print!("{:04x} {} ", code, chunk.get_lines().get(offset).unwrap());
@@ -42,11 +42,22 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x10 => simple_instruction("OP_DEF_GLOBAL", offset),
         0x11 => simple_instruction("OP_GET_GLOBAL", offset),
         0x12 => simple_instruction("OP_SET_GLOBAL", offset),
+        0x13 => byte_instruction("OP_GET_LOCAL", offset, chunk),
+        0x14 => byte_instruction("OP_SET_LOCAL", offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;
         }
     }
+}
+
+fn byte_instruction(name : &str, offset : usize, chunk : &Chunk) -> usize {
+    let Some(slot) = chunk.get_code().get(offset + 1) else {
+        panic!("Could not find slot")
+    };
+
+    println!("{} {}", name, slot);
+    offset + 2
 }
 
 fn constant_instruction(name : &str, offset : usize, chunk : &Chunk) -> usize {

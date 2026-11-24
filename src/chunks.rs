@@ -26,6 +26,8 @@ pub enum Instruction {
     DefGlobal = 0x10,
     GetGlobal = 0x11,
     SetGlobal = 0x12,
+    GetLocal = 0x13,
+    SetLocal = 0x14,
 }
 
 #[derive(Clone, Debug)]

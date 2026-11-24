@@ -4,14 +4,13 @@ use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
-use std::vec::IntoIter;
 use std::iter::Peekable;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 
-type Rule = (Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token, bool)>, Option<fn(&mut Peekable<IntoIter<Token>>, *mut Chunk, &Token, bool)>, Precedence);
+type Rule = (Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Precedence);
 
 const RULES : [Rule ; 40] = [
     (Some(grouping), None, Precedence::None), // left paren
@@ -58,13 +57,30 @@ const RULES : [Rule ; 40] = [
 
 pub struct Compiler {
     pub tokens :  Peekable<std::vec::IntoIter<Token>>,
+    pub locals : Vec<Local>,
+    pub scope_depth : usize,
 }
 
+struct Local {
+    name : Token,
+    depth : Option<usize>
+}
+
+impl Local {
+    fn new(name : &Token, depth : Option<usize>) -> Self {
+        Self {
+            name : name.clone(),
+            depth
+        }
+    }
+}
 
 impl Compiler {
     pub fn new(source : &str) -> Self {
         Self {
-            tokens : init_scanner(source).into_iter().peekable()
+            tokens : init_scanner(source).into_iter().peekable(),
+            locals : Vec::with_capacity(u8::MAX as usize + 1),
+            scope_depth : 0,
         }
     }
 
@@ -82,7 +98,7 @@ impl Compiler {
                 break;
             }
 
-            declaration(&mut self.tokens, chunk);
+            declaration(self, chunk);
         }
 
         self.end_compiler(chunk);
@@ -92,49 +108,99 @@ impl Compiler {
     fn end_compiler(&mut self, chunk : *mut Chunk) {
         emit_byte(chunk, Instruction::Ret as u8, 67);
         unsafe {
-            disassemble_chunk(&*chunk, "DEBUG CHUNK");
+            // disassemble_chunk(&*chunk, "DEBUG CHUNK");
         }
 
     }
 }
 
-fn expression(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
-    parse_precedence(tokens, chunk, Precedence::Assignment);
+fn expression(compiler : &mut Compiler, chunk : *mut Chunk) {
+    parse_precedence(compiler, chunk, Precedence::Assignment);
 }
 
-fn declaration(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
-    if let Some(var_token) = tokens.next_if(|tok| if let TokenType::Var = tok.get_type() {true} else {false}) {
-        var_declaration(tokens, chunk, &var_token);
+fn declaration(compiler : &mut Compiler, chunk : *mut Chunk) {
+    if let Some(var_token) = compiler.tokens.next_if(|tok| if let TokenType::Var = tok.get_type() {true} else {false}) {
+        var_declaration(compiler, chunk, &var_token);
     } else {
-        statement(tokens, chunk);
+        statement(compiler, chunk);
     }
-
 
     if HAS_ERROR.load(Relaxed) {
-        synchronize(tokens);
+        synchronize(&mut compiler.tokens);
     }
 }
 
-fn var_declaration(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, var_token : &Token) {
-    let Some(global) = tokens.next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
-        error_at(var_token, "expect variable name");
+fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) {
+    let Some(index) = parse_variable(compiler, chunk, var_token) else {
         return
     };
 
-    let index = make_constant(chunk, Value::Identifier(ustr(global.get_lexeme())));
-
-    if let Some(_equal_token) = tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) {
-        expression(tokens, chunk);
+    if let Some(_equal_token) = compiler.tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) {
+        expression(compiler, chunk);
     } else {
         emit_byte(chunk, Instruction::Nil as u8, var_token.get_line());
     }
 
-    let Some(_semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
+    let Some(_semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
         error_at(var_token, "expect ';' after variable declaration");
         return
     };
 
-    emit_bytes(chunk, Instruction::DefGlobal as u8, index, var_token.get_line());
+    define_variable(compiler, chunk, index, var_token.get_line());
+}
+
+fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) -> Option<u8> {
+    let Some(global) = compiler.tokens.next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+        error_at(var_token, "expect variable name");
+        return None
+    };
+
+    declare_variable(compiler, &global);
+    if compiler.scope_depth > 0 {
+        return Some(0)
+    }
+
+    let index = make_constant(chunk, Value::Identifier(global.get_lexeme()));
+
+    Some(index)
+}
+
+fn declare_variable(compiler : &mut Compiler, name : &Token) {
+    if compiler.scope_depth == 0 {
+        return
+    }
+
+    add_local(compiler, name);
+}
+
+fn add_local(compiler : &mut Compiler, name : &Token) {
+    if compiler.locals.len() == u8::MAX as usize {
+        error_at(name, "Too many local variables in function");
+    }
+
+    for local in compiler.locals.iter().rev() {
+        if let Some(local_depth) = local.depth && local_depth < compiler.scope_depth {
+            break
+        }
+
+        if name.get_lexeme() == local.name.get_lexeme() {
+            error_at(name, "Already a variable with this name in this scope");
+        }
+    }
+
+    let local = Local::new(name, None);
+
+    compiler.locals.push(local);
+}
+
+fn define_variable(compiler : &mut Compiler, chunk : *mut Chunk, global : u8, line : usize) {
+    if compiler.scope_depth > 0 {
+        // mark as initialized
+        compiler.locals.last_mut().unwrap().depth = Some(compiler.scope_depth);
+        return
+    }
+
+    emit_bytes(chunk, Instruction::DefGlobal as u8, global, line);
 }
 
 fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
@@ -156,29 +222,62 @@ fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
     }
 }
 
-fn statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
-    if let Some(redact_token) = tokens.next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
-        redact_statement(tokens, chunk, &redact_token);
-    } else {
-        expression_statement(tokens, chunk);
+fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
+    if let Some(redact_token) = compiler.tokens.next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
+        redact_statement(compiler, chunk, &redact_token);
+    } else if let Some(left_brace) = compiler.tokens.next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
+        begin_scope(compiler);
+        block(compiler, chunk, &left_brace);
+        end_scope(compiler, chunk);
+    }
+    else {
+        expression_statement(compiler, chunk);
     }
 }
 
-fn expression_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk) {
-    expression(tokens, chunk);
+fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
+    expression(compiler, chunk);
 
-    if let Some(semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
+    if let Some(semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
         emit_byte(chunk, Instruction::Pop as u8, semicolon.get_line());
-    } else if let Some(token) = tokens.peek() {
+    } else if let Some(token) = compiler.tokens.peek() {
         error_at(token, "Expected semicolon after expression statement");
     }
-
 }
 
-fn redact_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, redact_token : &Token) {
-    expression(tokens, chunk);
+fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
+    while let Some(token) = compiler.tokens.peek() {
+        if let TokenType::RightBrace = token.get_type() {
+            break
+        }
 
-    let Some(_semicolon) = tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
+        declaration(compiler, chunk);
+    }
+
+    let Some(_right_brace) = compiler.tokens.next_if(|tok| if let TokenType::RightBrace = tok.get_type() {true} else {false}) else {
+        error_at(left_brace, "expected '}' after block");
+        return
+    };
+}
+
+fn begin_scope(compiler : &mut Compiler) {
+    compiler.scope_depth += 1;
+}
+
+fn end_scope(compiler : &mut Compiler, chunk : *mut Chunk) {
+    compiler.scope_depth -= 1;
+
+    // remove all locals in the popped scope and emit Pop instruction
+    compiler.locals.retain(|local| if let Some(local_depth) = local.depth && local_depth  <= compiler.scope_depth {true} else {
+        emit_byte(chunk, Instruction::Pop as u8, local.name.get_line());
+        false
+    });
+}
+
+fn redact_statement(compiler : &mut Compiler, chunk : *mut Chunk, redact_token : &Token) {
+    expression(compiler, chunk);
+
+    let Some(_semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
         error_at(redact_token, "expected ';' after value");
         return
     };
@@ -186,8 +285,8 @@ fn redact_statement(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
     emit_byte(chunk, Instruction::Redact as u8, redact_token.get_line());
 }
 
-fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
-    parse_precedence(tokens, chunk, Precedence::Unary);
+fn unary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
+    parse_precedence(compiler, chunk, Precedence::Unary);
 
     match operator.get_type() {
         TokenType::Minus => emit_byte(chunk, Instruction::Negate as u8, operator.get_line()),
@@ -196,21 +295,21 @@ fn unary(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
     }
 }
 
-fn grouping(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
-    expression(tokens, chunk);
+fn grouping(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
+    expression(compiler, chunk);
 
-    if let None = tokens.next_if(|token| if let TokenType::RightParen = token.get_type() {true} else {false}) {
+    if let None = compiler.tokens.next_if(|token| if let TokenType::RightParen = token.get_type() {true} else {false}) {
         error_at(&token, "Expected closing ')'");
     }
 }
 
-fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
+fn binary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
     let precedence = get_rule(operator.get_type()).2;
 
     let precedence = Precedence::try_from(precedence as u8 + 1u8).unwrap();
 
     // Consumes the next token after the operator
-    parse_precedence(tokens, chunk, precedence);
+    parse_precedence(compiler, chunk, precedence);
 
     match operator.get_type() {
         TokenType::Plus => emit_byte(chunk, Instruction::Add as u8, operator.get_line()),
@@ -227,7 +326,7 @@ fn binary(tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, 
     }
 }
 
-fn literal(_tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+fn literal(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
     match token.get_type() {
         TokenType::ThoughtCrime => emit_byte(chunk, Instruction::Tc as u8, token.get_line()),
         TokenType::Nil => emit_byte(chunk, Instruction::Nil as u8, token.get_line()),
@@ -236,10 +335,10 @@ fn literal(_tokens :&mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk
     }
 }
 
-/// Used to call function pointers for prefix and infix functions
-fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, precedence : Precedence) {
+/// Used to call function pointers for prefix and infix functions.
+fn parse_precedence(compiler : &mut Compiler, chunk : *mut Chunk, precedence : Precedence) {
     // most likely begins by popping from tokens and receiving an element such as '(' or 'number'
-    let Some(mut item) = tokens.next() else {
+    let Some(mut item) = compiler.tokens.next() else {
         return
     };
 
@@ -258,20 +357,20 @@ fn parse_precedence(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *
 
     let can_assign = precedence <= Precedence::Assignment;
 
-    prefix_func(tokens, chunk, &mut item, can_assign);
+    prefix_func(compiler, chunk, &mut item, can_assign);
 
-    while let Some(item) = tokens.peek() {
+    while let Some(item) = compiler.tokens.peek() {
         // DEBUGGING!
         // let new_rule = get_rule(token.get_type()).2;
         // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
 
         if precedence as u8 <= (get_rule(item.get_type()).2 as u8) {
-            let mut token = tokens.next().unwrap();
+            let mut token = compiler.tokens.next().unwrap();
 
             if let Some(infix_func) = get_rule(token.get_type()).1 {
                 // DEBUGGING!
                 // println!("For token {:?} with precedence {:?} got infix_func {:?} with token {:?}", item, precedence, infix_func, token);
-                infix_func(tokens, chunk, &mut token, can_assign);
+                infix_func(compiler, chunk, &mut token, can_assign);
 
                 if let TokenType::Equal = token.get_type() && can_assign {
                     error_at(&token, "Invalid assignment target");
@@ -303,28 +402,49 @@ pub fn error_at(token : &Token, message : &'static str) {
     }
 }
 
-fn string(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+fn string(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
     if let TokenType::String(s) = token.get_type() {
         emit_constant(chunk, Value::String(s.clone()), token.get_line());
     }
 }
 
-fn variable(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
-    named_variable(tokens, chunk, token, can_assign)
+fn variable(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+    named_variable(compiler, chunk, token, can_assign)
 }
 
-fn named_variable(tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, name : &Token, can_assign : bool) {
-    let index = make_constant(chunk, Value::Identifier(ustr(name.get_lexeme())));
+fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, can_assign : bool) {
+    let (get_instr, set_instr, index) =  {
+        match resolve_local(compiler, name) {
+            Some(index) => (Instruction::GetLocal, Instruction::SetLocal, index),
+            None => {
+                (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
+            }
+        }
+    };
 
-    if let Some(equal_token) = tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) && can_assign {
-        expression(tokens, chunk);
-        emit_bytes(chunk, Instruction::SetGlobal as u8, index, name.get_line());
+    if let Some(_equal_token) = compiler.tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) && can_assign {
+        expression(compiler, chunk);
+        emit_bytes(chunk, set_instr as u8, index, name.get_line());
     } else {
-        emit_bytes(chunk, Instruction::GetGlobal as u8, index, name.get_line());
+        emit_bytes(chunk, get_instr as u8, index, name.get_line());
     }
 }
 
-fn number(_tokens : &mut Peekable<std::vec::IntoIter<Token>>, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
+    for (index, local) in compiler.locals.iter().enumerate().rev() {
+        if name.get_lexeme() == local.name.get_lexeme() {
+            if let None = local.depth {
+                error_at(name, "Can't read local variable in its own initializer");
+                return None
+            }
+            return Some(index as u8)
+        }
+    }
+
+    None
+}
+
+fn number(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
     if let TokenType::Number(n) = token.get_type() {
         emit_constant(chunk, Value::Number(n.clone()), token.get_line());
     }
