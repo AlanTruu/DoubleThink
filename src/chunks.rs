@@ -29,7 +29,8 @@ pub enum Instruction {
     GetLocal = 0x13,
     SetLocal = 0x14,
     JumpFalse = 0x15,
-    Jump = 0x16
+    Jump = 0x16,
+    Loop = 0x17,
 }
 
 #[derive(Clone, Debug)]

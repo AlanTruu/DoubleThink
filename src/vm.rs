@@ -315,6 +315,7 @@ impl VM {
                         }
                     }
                 }
+                // Jump
                 0x16 => {
                     let Some(short) = self.read_short() else {
                         return InterpretResult::RuntimeError("Could not read short", index)
@@ -323,7 +324,16 @@ impl VM {
                     unsafe {
                         self.ip = self.ip.add(short as usize);
                     }
+                }
+                // loop
+                0x17 => {
+                    let Some(offset) = self.read_short() else {
+                        return InterpretResult::RuntimeError("Could not read short", index)
+                    };
 
+                    unsafe {
+                        self.ip = self.ip.sub(offset as usize);
+                    }
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }

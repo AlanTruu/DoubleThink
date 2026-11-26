@@ -46,6 +46,7 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x14 => byte_instruction("OP_SET_LOCAL", offset, chunk),
         0x15 => jump_instruction("OP_JUMP_FALSE",1, offset, chunk),
         0x16 => jump_instruction("OP_JUMP", 1, offset, chunk),
+        0x17 => jump_instruction("OP_LOOP", -1, offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;
@@ -62,11 +63,11 @@ fn byte_instruction(name : &str, offset : usize, chunk : &Chunk) -> usize {
     offset + 2
 }
 
-fn jump_instruction(name : &str, sign : usize, offset : usize, chunk : &Chunk) -> usize {
+fn jump_instruction(name : &str, sign : isize, offset : usize, chunk : &Chunk) -> usize {
     let mut jump = (chunk.get_code()[offset + 1] as usize) << 8;
     jump |= chunk.get_code()[offset + 2] as usize;
 
-    println!("{} {} {}", name, offset, (offset + 3 + sign * jump as usize));
+    println!("{} {} {}", name, offset, (offset as isize + 3 + sign * jump as isize));
 
     offset + 3
 }

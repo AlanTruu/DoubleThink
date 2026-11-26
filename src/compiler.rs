@@ -2,9 +2,12 @@ use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
+use std::assert_matches;
 use std::iter::Peekable;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
+use std::vec::IntoIter;
+use std::mem::discriminant;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 
@@ -239,6 +242,8 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
         redact_statement(compiler, chunk, &redact_token);
     } else if let Some(on_token) = compiler.tokens.next_if(|tok| if let TokenType::On = tok.get_type() {true} else {false}) {
         on_statement(compiler, chunk, &on_token);
+    } else if let Some(while_token) = compiler.tokens.next_if(|tok| if let TokenType::While = tok.get_type() {true} else {false}) {
+        while_statement(compiler, chunk, &while_token);
     } else if let Some(left_brace) = compiler.tokens.next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
         begin_scope(compiler);
         block(compiler, chunk, &left_brace);
@@ -249,7 +254,6 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
-    println!("Running expression statement");
     expression(compiler, chunk);
 
     if let Some(semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
@@ -336,6 +340,39 @@ fn redact_statement(compiler : &mut Compiler, chunk : *mut Chunk, redact_token :
     };
 
     emit_byte(chunk, Instruction::Redact as u8, redact_token.get_line());
+}
+
+fn while_statement(compiler : &mut Compiler, chunk : *mut Chunk, while_token : &Token) {
+    let loop_start = unsafe {
+        (*chunk).get_code().len()
+    };
+
+    let Some(_) = eat_token(&mut compiler.tokens, TokenType::LeftParen) else {
+        error_at(while_token, "Expect '(' after 'while'.");
+        return
+    };
+
+    // condition
+    expression(compiler, chunk);
+
+    let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
+        error_at(while_token, "Expect ')' after condition.");
+        return
+    };
+
+    let line_number = while_token.get_line();
+    let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+
+    emit_byte(chunk, Instruction::Pop as u8, line_number);
+    statement(compiler, chunk);
+    emit_loop(chunk, loop_start, line_number);
+
+    patch_jump(chunk, exit_jump);
+    emit_byte(chunk, Instruction::Pop as u8, line_number);
+}
+
+fn eat_token(tokens : &mut Peekable<IntoIter<Token>>, t : TokenType) -> Option<Token> {
+    tokens.next_if(|tok| if discriminant(&t) == discriminant(tok.get_type()) {true} else {false})
 }
 
 fn unary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
@@ -531,6 +568,21 @@ fn emit_byte(chunk : *mut Chunk, byte : u8, line : usize) {
 pub fn emit_bytes(chunk : *mut Chunk, byte_1 : u8, byte_2 : u8, line : usize) {
     emit_byte(chunk, byte_1, line);
     emit_byte(chunk, byte_2, line);
+}
+
+fn emit_loop(chunk : *mut Chunk, loop_start : usize, line : usize) {
+    emit_byte(chunk, Instruction::Loop as u8, line);
+
+    unsafe {
+        let offset = (*chunk).get_code().len() - loop_start + 2;
+
+        if offset > u16::MAX as usize {
+            eprintln!("Loop body too large")
+        }
+
+        emit_byte(chunk, ((offset as u16 >> 8) & 0xff) as u8, line);
+        emit_byte(chunk, offset as u8 & 0xff, line);
+    }
 }
 
 fn emit_jump(chunk : *mut Chunk, instruction : u8,  line : usize) -> usize {
