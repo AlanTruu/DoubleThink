@@ -1,5 +1,3 @@
-use ustr::ustr;
-
 use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
 use crate::scanner::init_scanner;
@@ -35,7 +33,7 @@ const RULES : [Rule ; 40] = [
     (Some(variable), None, Precedence::None), // identifier
     (Some(string), None, Precedence::None), // string
     (Some(number), None, Precedence::None), // number
-    (None, None, Precedence::None), // and
+    (None, Some(and), Precedence::And), // And
     (None, None, Precedence::None), // class
     (None, None, Precedence::None), // otherwise
     (Some(literal), None, Precedence::None), // thoughtCrime
@@ -43,14 +41,14 @@ const RULES : [Rule ; 40] = [
     (None, None, Precedence::None), // func
     (None, None, Precedence::None), // on
     (Some(literal), None, Precedence::None), // Nil
-    (None, None, Precedence::None), // or
+    (None, Some(or), Precedence::Or), // or
     (None, None, Precedence::None), // redact
     (None, None, Precedence::None), // return
     (None, None, Precedence::None),// super
     (None, None, Precedence::None), // this
     (Some(literal), None, Precedence::None), // truth
     (None, None, Precedence::None), // Var
-    (None, None, Precedence::None), //While
+    (None, None, Precedence::None), // While
     (None, None, Precedence::None), // Error
     (None, None, Precedence::None), // EOF
 ];
@@ -61,7 +59,8 @@ pub struct Compiler {
     pub scope_depth : usize,
 }
 
-struct Local {
+#[derive(Debug)]
+pub struct Local {
     name : Token,
     depth : Option<usize>
 }
@@ -131,6 +130,8 @@ fn declaration(compiler : &mut Compiler, chunk : *mut Chunk) {
 }
 
 fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) {
+    let line_number = var_token.get_line();
+
     let Some(index) = parse_variable(compiler, chunk, var_token) else {
         return
     };
@@ -138,7 +139,7 @@ fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &To
     if let Some(_equal_token) = compiler.tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) {
         expression(compiler, chunk);
     } else {
-        emit_byte(chunk, Instruction::Nil as u8, var_token.get_line());
+        emit_byte(chunk, Instruction::Nil as u8, line_number);
     }
 
     let Some(_semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
@@ -146,7 +147,7 @@ fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &To
         return
     };
 
-    define_variable(compiler, chunk, index, var_token.get_line());
+    define_variable(compiler, chunk, index, line_number);
 }
 
 fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) -> Option<u8> {
@@ -189,7 +190,6 @@ fn add_local(compiler : &mut Compiler, name : &Token) {
     }
 
     let local = Local::new(name, None);
-
     compiler.locals.push(local);
 }
 
@@ -201,6 +201,18 @@ fn define_variable(compiler : &mut Compiler, chunk : *mut Chunk, global : u8, li
     }
 
     emit_bytes(chunk, Instruction::DefGlobal as u8, global, line);
+}
+
+fn and(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
+    let line_number = operator.get_line();
+
+    let end_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+
+    emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+    parse_precedence(compiler, chunk, Precedence::And);
+
+    patch_jump(chunk, end_jump);
 }
 
 fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
@@ -225,17 +237,19 @@ fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
 fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
     if let Some(redact_token) = compiler.tokens.next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
         redact_statement(compiler, chunk, &redact_token);
+    } else if let Some(on_token) = compiler.tokens.next_if(|tok| if let TokenType::On = tok.get_type() {true} else {false}) {
+        on_statement(compiler, chunk, &on_token);
     } else if let Some(left_brace) = compiler.tokens.next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
         begin_scope(compiler);
         block(compiler, chunk, &left_brace);
         end_scope(compiler, chunk);
-    }
-    else {
+    } else {
         expression_statement(compiler, chunk);
     }
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
+    println!("Running expression statement");
     expression(compiler, chunk);
 
     if let Some(semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
@@ -243,6 +257,45 @@ fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
     } else if let Some(token) = compiler.tokens.peek() {
         error_at(token, "Expected semicolon after expression statement");
     }
+}
+
+fn on_statement(compiler : &mut Compiler, chunk : *mut Chunk, on_token : &Token) {
+    let Some(_) = compiler.tokens.next_if(|tok| if let TokenType::LeftParen = tok.get_type() {true} else {false}) else {
+        error_at(on_token, "Expect '(' after 'on'.");
+        return
+    };
+
+    let line_number = on_token.get_line();
+
+    expression(compiler, chunk);
+
+    let Some(_) = compiler.tokens.next_if(|tok| if let TokenType::RightParen = tok.get_type() {true} else {false}) else {
+        error_at(on_token, "Expect ')' after condition.");
+        return
+    };
+
+    // tells the vm where to jump when executing the otherwise branch
+    let then_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+
+    // Pop expression value from stack
+    emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+    // compile then branch
+    statement(compiler, chunk);
+
+    let else_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
+
+    patch_jump(chunk, then_jump);
+
+    // Pop expression value from stack
+    emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+    if let Some(_) = compiler.tokens.next_if(|tok| if let TokenType::Otherwise = tok.get_type() {true} else {false}) {
+        statement(compiler, chunk);
+    }
+
+    // tells the VM where to jump after the then branch
+    patch_jump(chunk, else_jump);
 }
 
 fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
@@ -288,9 +341,10 @@ fn redact_statement(compiler : &mut Compiler, chunk : *mut Chunk, redact_token :
 fn unary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
     parse_precedence(compiler, chunk, Precedence::Unary);
 
+    let line_number = operator.get_line();
     match operator.get_type() {
-        TokenType::Minus => emit_byte(chunk, Instruction::Negate as u8, operator.get_line()),
-        TokenType::Bang => emit_byte(chunk, Instruction::Not as u8, operator.get_line()),
+        TokenType::Minus => emit_byte(chunk, Instruction::Negate as u8, line_number),
+        TokenType::Bang => emit_byte(chunk, Instruction::Not as u8, line_number),
         _ => todo!()
     }
 }
@@ -311,26 +365,29 @@ fn binary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_
     // Consumes the next token after the operator
     parse_precedence(compiler, chunk, precedence);
 
+    let line_number = operator.get_line();
     match operator.get_type() {
-        TokenType::Plus => emit_byte(chunk, Instruction::Add as u8, operator.get_line()),
-        TokenType::Minus => emit_byte(chunk, Instruction::Sub as u8, operator.get_line()),
-        TokenType::Star => emit_byte(chunk, Instruction::Mult as u8, operator.get_line()),
-        TokenType::Slash => emit_byte(chunk, Instruction::Divide as u8, operator.get_line()),
-        TokenType::BangEqual => emit_bytes(chunk, Instruction::Equal as u8, Instruction::Not as u8, operator.get_line()),
-        TokenType::EqualEqual => emit_byte(chunk, Instruction::Equal as u8, operator.get_line()),
-        TokenType::Greater => emit_byte(chunk, Instruction::Greater as u8, operator.get_line()),
-        TokenType::GreaterEqual => emit_bytes(chunk, Instruction::Less as u8, Instruction::Not as u8, operator.get_line()),
-        TokenType::Less => emit_byte(chunk, Instruction::Less as u8, operator.get_line()),
-        TokenType::LessEqual => emit_bytes(chunk, Instruction::Greater as u8, Instruction::Not as u8, operator.get_line()),
+        TokenType::Plus => emit_byte(chunk, Instruction::Add as u8, line_number),
+        TokenType::Minus => emit_byte(chunk, Instruction::Sub as u8, line_number),
+        TokenType::Star => emit_byte(chunk, Instruction::Mult as u8, line_number),
+        TokenType::Slash => emit_byte(chunk, Instruction::Divide as u8, line_number),
+        TokenType::BangEqual => emit_bytes(chunk, Instruction::Equal as u8, Instruction::Not as u8, line_number),
+        TokenType::EqualEqual => emit_byte(chunk, Instruction::Equal as u8, line_number),
+        TokenType::Greater => emit_byte(chunk, Instruction::Greater as u8, line_number),
+        TokenType::GreaterEqual => emit_bytes(chunk, Instruction::Less as u8, Instruction::Not as u8, line_number),
+        TokenType::Less => emit_byte(chunk, Instruction::Less as u8, line_number),
+        TokenType::LessEqual => emit_bytes(chunk, Instruction::Greater as u8, Instruction::Not as u8, line_number),
         _ => return
     }
 }
 
-fn literal(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+fn literal(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
+    let line_number = token.get_line();
+
     match token.get_type() {
-        TokenType::ThoughtCrime => emit_byte(chunk, Instruction::Tc as u8, token.get_line()),
-        TokenType::Nil => emit_byte(chunk, Instruction::Nil as u8, token.get_line()),
-        TokenType::Truth => emit_byte(chunk, Instruction::Truth as u8, token.get_line()),
+        TokenType::ThoughtCrime => emit_byte(chunk, Instruction::Tc as u8, line_number),
+        TokenType::Nil => emit_byte(chunk, Instruction::Nil as u8, line_number),
+        TokenType::Truth => emit_byte(chunk, Instruction::Truth as u8, line_number),
         _ => return
     }
 }
@@ -369,7 +426,7 @@ fn parse_precedence(compiler : &mut Compiler, chunk : *mut Chunk, precedence : P
 
             if let Some(infix_func) = get_rule(token.get_type()).1 {
                 // DEBUGGING!
-                // println!("For token {:?} with precedence {:?} got infix_func {:?} with token {:?}", item, precedence, infix_func, token);
+                // println!("For token {:?} with precedence {:?} got infix_func {:?}", token, precedence, infix_func);
                 infix_func(compiler, chunk, &mut token, can_assign);
 
                 if let TokenType::Equal = token.get_type() && can_assign {
@@ -402,7 +459,7 @@ pub fn error_at(token : &Token, message : &'static str) {
     }
 }
 
-fn string(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+fn string(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
     if let TokenType::String(s) = token.get_type() {
         emit_constant(chunk, Value::String(s.clone()), token.get_line());
     }
@@ -422,11 +479,12 @@ fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, c
         }
     };
 
+    let line_number = name.get_line();
     if let Some(_equal_token) = compiler.tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) && can_assign {
         expression(compiler, chunk);
-        emit_bytes(chunk, set_instr as u8, index, name.get_line());
+        emit_bytes(chunk, set_instr as u8, index, line_number);
     } else {
-        emit_bytes(chunk, get_instr as u8, index, name.get_line());
+        emit_bytes(chunk, get_instr as u8, index, line_number);
     }
 }
 
@@ -444,10 +502,22 @@ fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
     None
 }
 
-fn number(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_assign : bool) {
+fn number(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
     if let TokenType::Number(n) = token.get_type() {
         emit_constant(chunk, Value::Number(n.clone()), token.get_line());
     }
+}
+
+fn or(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
+    let line_number = token.get_line();
+    let else_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+    let end_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
+
+    patch_jump(chunk, else_jump);
+    emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+    parse_precedence(compiler, chunk, Precedence::Or);
+    patch_jump(chunk, end_jump);
 }
 
 fn emit_byte(chunk : *mut Chunk, byte : u8, line : usize) {
@@ -463,8 +533,31 @@ pub fn emit_bytes(chunk : *mut Chunk, byte_1 : u8, byte_2 : u8, line : usize) {
     emit_byte(chunk, byte_2, line);
 }
 
+fn emit_jump(chunk : *mut Chunk, instruction : u8,  line : usize) -> usize {
+    emit_byte(chunk, instruction, line);
+    emit_byte(chunk, 0xff, line);
+    emit_byte(chunk, 0xff, line);
+
+    unsafe {
+        (*chunk).get_code().len() - 2
+    }
+}
+
 fn emit_constant(chunk : *mut Chunk, value : Value, line : usize) {
     emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, value), line);
+}
+
+fn patch_jump(chunk : *mut Chunk, offset : usize) {
+    unsafe {
+        let jump : u32 = ((*chunk).get_code().len() - offset - 2) as u32;
+
+        if jump > u16::MAX as u32 {
+            eprintln!("Too much code to jump over");
+        }
+
+        (*chunk).get_code_mut()[offset] = (jump >> 8) as u8 & 0xff;
+        (*chunk).get_code_mut()[offset + 1] = jump as u8 & 0xff;
+    }
 }
 
 fn make_constant(chunk : *mut Chunk, value : Value) -> u8 {

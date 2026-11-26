@@ -28,6 +28,8 @@ pub enum Instruction {
     SetGlobal = 0x12,
     GetLocal = 0x13,
     SetLocal = 0x14,
+    JumpFalse = 0x15,
+    Jump = 0x16
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +79,10 @@ impl Chunk {
 
     pub fn get_lines(&self) -> &Vec<usize> {
         &self.lines
+    }
+
+    pub fn get_code_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.code
     }
 
     pub fn write_chunk(&mut self, byte : u8, line : usize) {

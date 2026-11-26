@@ -1,7 +1,6 @@
 use std::ptr;
 use std::mem::discriminant;
 use ustr::{Ustr, UstrMap, ustr};
-
 use crate::chunks::{Chunk, Value};
 use crate::compiler::Compiler;
 use crate::debug::disassemble_instruction;
@@ -304,6 +303,28 @@ impl VM {
 
                     self.stack[byte as usize] = top;
                 }
+                // Jump if false
+                0x15 => {
+                    let Some(short) = self.read_short() else {
+                        return InterpretResult::RuntimeError("Could not read short", index)
+                    };
+
+                    if !is_truthy(self.stack.last().unwrap()) {
+                        unsafe {
+                            self.ip = self.ip.add(short as usize);
+                        }
+                    }
+                }
+                0x16 => {
+                    let Some(short) = self.read_short() else {
+                        return InterpretResult::RuntimeError("Could not read short", index)
+                    };
+
+                    unsafe {
+                        self.ip = self.ip.add(short as usize);
+                    }
+
+                }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }
@@ -341,6 +362,20 @@ impl VM {
         }
         (None, 0)
     }
+
+    pub fn read_short(&mut self) -> Option<u16> {
+        unsafe {
+            if self.ip == self.end {
+                return None
+            }
+
+            self.ip = self.ip.add(2);
+
+            let short : u16 = u16::from((*(self.ip.sub(2)) as u16) << 8u8 | *(self.ip.sub(1)) as u16);
+
+            Some(short)
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -352,8 +387,7 @@ pub enum InterpretResult {
 
 fn is_truthy(val : &Value) -> bool {
     match val {
-        Value::Nil => false,
-        Value::Bool(false) => false,
+        Value::Nil | Value::Bool(false) => false,
         _=> true
     }
 }

@@ -1,14 +1,14 @@
 use std::assert_matches;
-
 use crate::compiler::{self, Compiler};
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
 use crate::vm::{InterpretResult, VM};
 
+
+
 #[test]
 fn test_scanner() {
     let test_line = "class Ministry; {truth}";
-
     let vec = init_scanner(test_line);
 
     assert_matches!(vec.get(0).unwrap().get_type(), TokenType::Class);
@@ -31,6 +31,6 @@ fn test_vm() {
     let test_line = "1 + (3*4);";
 
     let mut vm = VM::new();
-    
+
     assert_matches!(vm.interpret(test_line), InterpretResult::Ok)
 }

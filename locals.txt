@@ -1,6 +1,7 @@
 var glob = 6;
 redact glob;
 {
+    nil;
     var glob = 7;
     redact glob;
     var loc = "local variable";

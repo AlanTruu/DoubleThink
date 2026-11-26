@@ -41,7 +41,7 @@ pub fn repl() {
     }
 }
 
-pub fn interpret(source : &str) -> InterpretResult {
+pub fn interpret(_source : &str) -> InterpretResult {
     // compile(source);
     InterpretResult::Ok
 }
