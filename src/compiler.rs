@@ -240,6 +240,8 @@ fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
 fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
     if let Some(redact_token) = compiler.tokens.next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
         redact_statement(compiler, chunk, &redact_token);
+    } else if let Some(for_token) = eat_token(&mut compiler.tokens, TokenType::For) {
+        for_statement(compiler, chunk, &for_token);
     } else if let Some(on_token) = compiler.tokens.next_if(|tok| if let TokenType::On = tok.get_type() {true} else {false}) {
         on_statement(compiler, chunk, &on_token);
     } else if let Some(while_token) = compiler.tokens.next_if(|tok| if let TokenType::While = tok.get_type() {true} else {false}) {
@@ -251,6 +253,84 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
     } else {
         expression_statement(compiler, chunk);
     }
+}
+
+fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Token) {
+    begin_scope(compiler);
+
+    let Some(_) = eat_token(&mut compiler.tokens, TokenType::LeftParen) else {
+        error_at(for_token, "Expect '(' after 'for'.");
+        return
+    };
+
+    // Optional Initializer
+    if let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) {
+
+    } else if let Some(var_token) = eat_token(&mut compiler.tokens, TokenType::Var) {
+        var_declaration(compiler, chunk, &var_token);
+    } else {
+        expression_statement(compiler, chunk);
+    }
+
+    let mut loop_start = unsafe {
+        (*chunk).get_code().len()
+    };
+
+    let line_number = for_token.get_line();
+
+    // look for semicolon or condition clause
+    let exit_jump = {
+        match eat_token(&mut compiler.tokens, TokenType::Semicolon) {
+            Some(_) => None, // if semicolon is present, then there is no condition clause
+            None => {
+                // if semicolon was not present, call expression to get condition clause,
+                // search for semicolon and then return the exit_jump offset
+                expression(compiler, chunk);
+                let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) else {
+                    error_at(for_token, "Expect ';' after loop condition.");
+                    return
+                };
+
+                let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+                emit_byte(chunk, Instruction::Pop as u8, line_number);
+                Some(exit_jump)
+            }
+        }
+    };
+
+    if let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen) {
+
+    } else {
+        // Skip increment and jump to body
+        let body_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
+
+        // compile increment expression and then remove it from stack since it's not needed
+        let increment_start = unsafe {
+            (*chunk).get_code().len()
+        };
+        expression(compiler, chunk);
+        emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+        let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
+            error_at(for_token, "Expect ')' after for clauses.");
+            return
+        };
+
+        // set a loop to get back to the conditional
+        emit_loop(chunk, loop_start, line_number);
+        loop_start = increment_start;
+        patch_jump(chunk, body_jump); // patch body_jump to skip the increment and get to the body
+    }
+
+    // body
+    statement(compiler, chunk);
+    emit_loop(chunk, loop_start, line_number);
+    if let Some(exit) = exit_jump {
+        patch_jump(chunk, exit);
+        emit_byte(chunk, Instruction::Pop as u8, line_number);
+    }
+
+    end_scope(compiler, chunk);
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
@@ -363,7 +443,7 @@ fn while_statement(compiler : &mut Compiler, chunk : *mut Chunk, while_token : &
     let line_number = while_token.get_line();
     let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
 
-    emit_byte(chunk, Instruction::Pop as u8, line_number);
+    emit_byte(chunk, Instruction::Pop as u8, line_number); // remove value of expression
     statement(compiler, chunk);
     emit_loop(chunk, loop_start, line_number);
 
@@ -585,6 +665,7 @@ fn emit_loop(chunk : *mut Chunk, loop_start : usize, line : usize) {
     }
 }
 
+/// Emits jump instruction and two bytes for jump length. Requires back patching
 fn emit_jump(chunk : *mut Chunk, instruction : u8,  line : usize) -> usize {
     emit_byte(chunk, instruction, line);
     emit_byte(chunk, 0xff, line);
@@ -599,6 +680,7 @@ fn emit_constant(chunk : *mut Chunk, value : Value, line : usize) {
     emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, value), line);
 }
 
+/// Patches in jump length into the given offset slots.
 fn patch_jump(chunk : *mut Chunk, offset : usize) {
     unsafe {
         let jump : u32 = ((*chunk).get_code().len() - offset - 2) as u32;

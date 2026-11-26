@@ -1,1 +1,1 @@
-redact truth and thoughtCrime;
+redact thoughtCrime or truth;
