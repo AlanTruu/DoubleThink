@@ -2,7 +2,6 @@ use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
-use std::assert_matches;
 use std::iter::Peekable;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;

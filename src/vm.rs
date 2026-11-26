@@ -7,6 +7,7 @@ use crate::debug::disassemble_instruction;
 use crate::vm::InterpretResult::RuntimeError;
 
 const STACK_MAX : usize = 256;
+const DEBUG : bool = true;
 
 pub struct VM {
     chunk : *mut Chunk,
@@ -70,13 +71,18 @@ impl VM {
 
     pub fn run(&mut self) -> InterpretResult {
         loop {
-            for val in &self.stack {
-                println!("Stack slot [{}]", val)
+            if DEBUG {
+                for val in &self.stack {
+                    println!("Stack slot [{}]", val)
+                }
             }
+
 
             // stack trace
             unsafe {
-                disassemble_instruction(&*self.chunk, self.ip.offset_from(self.base) as usize);
+                if DEBUG {
+                    disassemble_instruction(&*self.chunk, self.ip.offset_from(self.base) as usize);
+                }
             }
 
             let (byte_or_none, offset) = self.read_byte();
