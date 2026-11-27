@@ -6,6 +6,7 @@ use crate::vm::{InterpretResult, VM};
 
 
 
+
 #[test]
 fn test_scanner() {
     let test_line = "class Ministry; {truth}";

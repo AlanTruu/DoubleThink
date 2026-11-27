@@ -1,6 +1,6 @@
-use std::fmt;
-
+use std::{fmt, rc::Rc};
 use ustr::Ustr;
+use crate::object::ObjFunction;
 
 pub const DEFAULT_CAPACITY : usize = 8;
 
@@ -39,7 +39,8 @@ pub enum Value {
     Bool(bool),
     Nil,
     String(Ustr),
-    Identifier(Ustr)
+    Identifier(Ustr),
+    Function(Rc<ObjFunction>)
 }
 
 impl fmt::Display for Value {
@@ -50,11 +51,13 @@ impl fmt::Display for Value {
             Value::Bool(false) => write!(f, "thoughtCrime"),
             Value::Nil => write!(f, "Nil"),
             Value::String(s) => write!(f, "{}", s),
-            Value::Identifier(u) => write!(f, "{}", u)
+            Value::Identifier(u) => write!(f, "{}", u),
+            Value::Function(func) => write!(f, "{:?}", *func)
         }
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Chunk {
     code : Vec<u8>,
     values : Vec<Value>,

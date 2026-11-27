@@ -1,65 +1,78 @@
 use std::ptr;
 use std::mem::discriminant;
+use std::rc::Rc;
 use ustr::{Ustr, UstrMap, ustr};
 use crate::chunks::{Chunk, Value};
 use crate::compiler::Compiler;
 use crate::debug::disassemble_instruction;
+use crate::object::ObjFunction;
 use crate::vm::InterpretResult::RuntimeError;
 
-const STACK_MAX : usize = 256;
-const DEBUG : bool = true;
+const DEBUG : bool = false;
+const FRAMES_MAX : usize = 64;
+const STACK_MAX : usize = 256 * FRAMES_MAX;
 
 pub struct VM {
-    chunk : *mut Chunk,
-    ip : *const u8,
-    base : *const u8,
-    end : *const u8,
     stack : Vec<Value>, /* Stack of values */
-    globals : UstrMap<Value>
+    globals : UstrMap<Value>,
+    frames : Vec<CallFrame>
 }
+
+pub struct CallFrame {
+    function : Rc<ObjFunction>,
+    ip : *const u8,
+    slots : *mut Value
+}
+
+impl CallFrame {
+    pub fn new(function : Rc<ObjFunction>, slots : *mut Value) -> Self{
+        let ip = function.get_code().as_ptr();
+        Self {
+            function,
+            ip,
+            slots
+        }
+    }
+}
+
+// impl<'a> Drop for CallFrame<'a> {
+//     fn drop(&mut self) {
+//         unsafe {
+//             drop(Box::from_raw(self.function));
+//         }
+//     }
+// }
 
 impl VM {
     pub fn new() -> Self {
         Self {
-            chunk : ptr::null_mut(),
-            ip : ptr::null(),
-            base : ptr::null(),
-            end : ptr::null(),
             stack : Vec::with_capacity(STACK_MAX),
-            globals : UstrMap::default()
+            globals : UstrMap::default(),
+            frames : Vec::with_capacity(FRAMES_MAX)
         }
     }
 
     pub fn clean_memory(&mut self) {
-        if !self.chunk.is_null() {
-            unsafe {
-                drop(Box::from_raw(self.chunk));
-                self.chunk = ptr::null_mut();
-                self.ip = ptr::null();
-                self.base = ptr::null();
-                self.end = ptr::null();
-            }
-        }
+
     }
 
     /// Creates an empty chunk and passes it to the compiler,
     /// executes resulting bytecode.
     pub fn interpret(&mut self,  source : &str) -> InterpretResult {
-        let chunk = Box::into_raw(Box::new(Chunk::new()));
+        let compiler = Compiler::new(source);
 
-        let mut compiler = Compiler::new(source);
+        let func = compiler.compile();
 
-        if !compiler.compile(chunk) {
+        if let None = func {
             self.clean_memory();
             return InterpretResult::CompileError
         }
 
-        unsafe {
-            self.chunk = chunk;
-            self.ip = (*chunk).get_code().as_ptr();
-            self.base = self.ip;
-            self.end = self.ip.add((*chunk).get_code().len());
-        }
+
+        let func_rc = func.unwrap();
+        self.stack.push(Value::Function(Rc::clone(&func_rc)));
+        self.frames.push(CallFrame::new(func_rc, self.stack.as_mut_ptr()));
+
 
         let result = self.run();
 
@@ -70,25 +83,34 @@ impl VM {
     }
 
     pub fn run(&mut self) -> InterpretResult {
+        let length = self.frames.len();
+        let mut frame = self.frames.as_ptr() as *mut CallFrame;
+
+        unsafe {
+            frame = frame.add(length - 1);
+        }
+
         loop {
             if DEBUG {
                 for val in &self.stack {
                     println!("Stack slot [{}]", val)
                 }
             }
-
-
             // stack trace
             unsafe {
                 if DEBUG {
-                    disassemble_instruction(&*self.chunk, self.ip.offset_from(self.base) as usize);
+                    disassemble_instruction((*frame).function.get_chunk(), (*frame).ip.offset_from((*frame).function.get_chunk().get_code().as_ptr()) as usize);
                 }
             }
 
-            let (byte_or_none, offset) = self.read_byte();
+            let (byte_or_none, offset_or_none) = read_byte(frame);
 
             let index_or_none = unsafe {
-                (*self.chunk).get_lines().get(offset)
+                if let Some(offset) = offset_or_none {
+                    (*frame).function.get_lines().get(offset)
+                } else {
+                    None
+                }
             };
 
             // search for line number given byte offset
@@ -110,7 +132,7 @@ impl VM {
                 }
                 // constant
                 0x01 => {
-                    let value_or_none = self.read_constant();
+                    let value_or_none = read_constant(frame);
 
                     if let Some(value) = value_or_none {
                         let clone_value = value.clone();
@@ -202,7 +224,6 @@ impl VM {
                 // Bang
                 0x0a => {
                     if let Some(val) = self.stack.pop() {
-                        println!("BANGING {}", val);
                         self.stack.push(Value::Bool(!is_truthy(&val)));
                     }
                 }
@@ -244,21 +265,18 @@ impl VM {
                 }
                 // Define Global
                 0x10 => {
-                    let Some(Value::Identifier(i)) = self.read_constant() else {
+                    let Some(Value::Identifier(key)) = read_constant(frame) else {
                         panic!("Expected identifier in constants")
                     };
 
-                    let key = ustr(i);
                     let val = self.stack.pop().unwrap();
                     self.globals.insert(key, val);
                 }
                 // Get Global
                 0x11 => {
-                    let Some(Value::Identifier(i)) = self.read_constant() else {
+                    let Some(Value::Identifier(key)) = read_constant(frame) else {
                         panic!("Expected identifier in constants")
                     };
-
-                    let key = ustr(i);
 
                     if let Some(val) = self.globals.get(&key) {
                         self.stack.push(val.clone());
@@ -268,11 +286,11 @@ impl VM {
                 }
                 // Set Global
                 0x12 => {
-                    let Some(Value::Identifier(i)) = self.read_constant() else {
+                    let Some(Value::Identifier(i)) = read_constant(frame) else {
                         panic!("Expected identifier in constants")
                     };
 
-                    let key = ustr(i);
+                    let key = ustr(&i);
                     let Some(val) = self.stack.pop() else {
                         return InterpretResult::RuntimeError("No value to assign", index)
                     };
@@ -285,7 +303,7 @@ impl VM {
                 }
                 // Get Local
                 0x13 => {
-                    let (byte_or_none, _) = self.read_byte();
+                    let (byte_or_none, index_or_none) = read_byte(frame);
 
                     let Some(byte) = byte_or_none else {
                         return InterpretResult::RuntimeError("No bytes to read", index)
@@ -295,50 +313,54 @@ impl VM {
                         return InterpretResult::RuntimeError("No local value to read from stack", index)
                     };
 
-                    self.stack.push(value.clone());
+                    unsafe {
+                        let val = (*(*frame).slots.add(byte as usize)).clone();
+                        self.stack.push(val);
+                    }
                 }
                 // Set Local
                 0x14 => {
-                    let (byte_or_none, _) = self.read_byte();
+                    let(byte_or_none, index_or_none) = read_byte(frame);
 
                     let Some(byte) = byte_or_none else {
                         return InterpretResult::RuntimeError("No bytes to read", index)
                     };
 
-                    let top = self.stack.last().unwrap().clone();
+                    unsafe {
+                        (*(*frame).slots.add(byte as usize)) = self.stack.last().unwrap().clone();
+                    }
 
-                    self.stack[byte as usize] = top;
                 }
                 // Jump if false
                 0x15 => {
-                    let Some(short) = self.read_short() else {
+                    let Some(short) = read_short(frame) else {
                         return InterpretResult::RuntimeError("Could not read short", index)
                     };
 
                     if !is_truthy(self.stack.last().unwrap()) {
                         unsafe {
-                            self.ip = self.ip.add(short as usize);
+                            (*frame).ip = (*frame).ip.add(short as usize);
                         }
                     }
                 }
                 // Jump
                 0x16 => {
-                    let Some(short) = self.read_short() else {
+                    let Some(short) = read_short(frame) else {
                         return InterpretResult::RuntimeError("Could not read short", index)
                     };
 
                     unsafe {
-                        self.ip = self.ip.add(short as usize);
+                        (*frame).ip = (*frame).ip.add(short as usize);
                     }
                 }
                 // loop
                 0x17 => {
-                    let Some(offset) = self.read_short() else {
+                    let Some(offset) = read_short(frame) else {
                         return InterpretResult::RuntimeError("Could not read short", index)
                     };
 
                     unsafe {
-                        self.ip = self.ip.sub(offset as usize);
+                        (*frame).ip = (*frame).ip.sub(offset as usize);
                     }
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
@@ -346,50 +368,48 @@ impl VM {
         }
         InterpretResult::Ok
     }
+}
 
-    pub fn read_constant(&mut self) -> Option<&Value> {
-        unsafe {
-            let index_or_none = self.read_byte();
-
-            if let (Some(index), _) = index_or_none {
-                (*self.chunk).get_values().get(index as usize)
-            } else {
-                None
-            }
+/// Returns a byte and its line number
+pub fn read_byte(ptr : *mut CallFrame) -> (Option<u8>, Option<usize>) {
+    unsafe {
+        if ptr.is_null() || (*ptr).ip.is_null(){
+            return (None, None)
         }
+
+         let index = (*ptr).ip.offset_from((*ptr).function.get_code().as_ptr()) as usize;
+
+        let byte = *(*ptr).ip;
+        (*ptr).ip = (*ptr).ip.add(1);
+
+        (Some(byte), Some(index))
     }
+}
 
-    /// Returns a byte and its line number
-    pub fn read_byte(&mut self) -> (Option<u8>, usize) {
-        if !self.chunk.is_null() {
-            unsafe {
-                if self.ip == self.end {
-                    return (None, 0)
-                }
-
-                let index = self.ip.offset_from(self.base) as usize;
-
-                let byte = *self.ip;
-
-                self.ip = self.ip.add(1);
-
-                return (Some(byte), index)
-            }
+pub fn read_short(ptr : *mut CallFrame) -> Option<u16> {
+    unsafe {
+        if ptr.is_null() || (*ptr).ip.is_null(){
+            return None
         }
-        (None, 0)
+
+        (*ptr).ip = (*ptr).ip.add(2);
+
+        let short = u16::from((*((*ptr).ip.sub(2)) as u16) << 8u8 | *((*ptr).ip.sub(1)) as u16);
+
+
+
+        Some(short)
     }
+}
 
-    pub fn read_short(&mut self) -> Option<u16> {
-        unsafe {
-            if self.ip == self.end {
-                return None
-            }
+pub fn read_constant(ptr : *mut CallFrame) -> Option<Value> {
+    unsafe {
+        let (index_or_none, _offset_or_none) = read_byte(ptr);
 
-            self.ip = self.ip.add(2);
-
-            let short : u16 = u16::from((*(self.ip.sub(2)) as u16) << 8u8 | *(self.ip.sub(1)) as u16);
-
-            Some(short)
+        if let Some(index) = index_or_none {
+            (*ptr).function.get_constants().get(index as usize).cloned()
+        } else {
+            None
         }
     }
 }

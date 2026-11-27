@@ -1,12 +1,16 @@
 use crate::chunks::{Chunk, Instruction, Value};
 use crate::debug::disassemble_chunk;
+use crate::object::ObjFunction;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
+use ustr::Ustr;
 use std::iter::Peekable;
+use std::ptr;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::vec::IntoIter;
 use std::mem::discriminant;
+use std::rc::Rc;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 
@@ -55,22 +59,29 @@ const RULES : [Rule ; 40] = [
     (None, None, Precedence::None), // EOF
 ];
 
+enum FunctionType {
+    Function,
+    Script
+}
+
 pub struct Compiler {
     pub tokens :  Peekable<std::vec::IntoIter<Token>>,
+    pub function : Option<Rc<ObjFunction>>,
+    pub function_type : FunctionType,
     pub locals : Vec<Local>,
     pub scope_depth : usize,
 }
 
 #[derive(Debug)]
 pub struct Local {
-    name : Token,
+    name : Ustr,
     depth : Option<usize>
 }
 
 impl Local {
-    fn new(name : &Token, depth : Option<usize>) -> Self {
+    fn new(name : Ustr, depth : Option<usize>) -> Self {
         Self {
-            name : name.clone(),
+            name,
             depth
         }
     }
@@ -78,9 +89,15 @@ impl Local {
 
 impl Compiler {
     pub fn new(source : &str) -> Self {
+        let mut locals : Vec<Local> = Vec::with_capacity(u8::MAX as usize + 1);
+        locals.push(Local::new("".into(), Some(0)));
+
         Self {
             tokens : init_scanner(source).into_iter().peekable(),
-            locals : Vec::with_capacity(u8::MAX as usize + 1),
+            function : None,
+            function_type : FunctionType::Function,
+            // locals : Vec::with_capacity(u8::MAX as usize + 1),
+            locals,
             scope_depth : 0,
         }
     }
@@ -93,25 +110,34 @@ impl Compiler {
         self.tokens.len()
     }
 
-    pub fn compile(&mut self, chunk : *mut Chunk) -> bool {
+    pub fn compile(mut self) -> Option<Rc<ObjFunction>> {
+        let chunk = Box::into_raw(Box::new(Chunk::new()));
+
         loop {
             if let None = self.tokens.peek() {
                 break;
             }
 
-            declaration(self, chunk);
+            declaration(&mut self, chunk);
+        }
+
+        if HAS_ERROR.load(Relaxed) {
+            return None
         }
 
         self.end_compiler(chunk);
-        !HAS_ERROR.load(Relaxed)
+
+        self.function
     }
 
     fn end_compiler(&mut self, chunk : *mut Chunk) {
         emit_byte(chunk, Instruction::Ret as u8, 67);
         unsafe {
             // disassemble_chunk(&*chunk, "DEBUG CHUNK");
+            let chunk = Box::from_raw(chunk);
+            let obj_func = ObjFunction::with_chunk(0, "".into(), *chunk);
+            self.function = Some(Rc::new(obj_func));
         }
-
     }
 }
 
@@ -186,12 +212,12 @@ fn add_local(compiler : &mut Compiler, name : &Token) {
             break
         }
 
-        if name.get_lexeme() == local.name.get_lexeme() {
+        if name.get_lexeme() == local.name {
             error_at(name, "Already a variable with this name in this scope");
         }
     }
 
-    let local = Local::new(name, None);
+    let local = Local::new(name.get_lexeme(), None);
     compiler.locals.push(local);
 }
 
@@ -248,7 +274,7 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
     } else if let Some(left_brace) = compiler.tokens.next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
         begin_scope(compiler);
         block(compiler, chunk, &left_brace);
-        end_scope(compiler, chunk);
+        end_scope(compiler, chunk, &left_brace);
     } else {
         expression_statement(compiler, chunk);
     }
@@ -329,7 +355,7 @@ fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Toke
         emit_byte(chunk, Instruction::Pop as u8, line_number);
     }
 
-    end_scope(compiler, chunk);
+    end_scope(compiler, chunk, for_token);
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
@@ -400,12 +426,12 @@ fn begin_scope(compiler : &mut Compiler) {
     compiler.scope_depth += 1;
 }
 
-fn end_scope(compiler : &mut Compiler, chunk : *mut Chunk) {
+fn end_scope(compiler : &mut Compiler, chunk : *mut Chunk, block_token : &Token) {
     compiler.scope_depth -= 1;
 
     // remove all locals in the popped scope and emit Pop instruction
     compiler.locals.retain(|local| if let Some(local_depth) = local.depth && local_depth  <= compiler.scope_depth {true} else {
-        emit_byte(chunk, Instruction::Pop as u8, local.name.get_line());
+        emit_byte(chunk, Instruction::Pop as u8, block_token.get_line());
         false
     });
 }
@@ -606,7 +632,7 @@ fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, c
 
 fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
     for (index, local) in compiler.locals.iter().enumerate().rev() {
-        if name.get_lexeme() == local.name.get_lexeme() {
+        if name.get_lexeme() == local.name {
             if let None = local.depth {
                 error_at(name, "Can't read local variable in its own initializer");
                 return None
