@@ -59,7 +59,7 @@ impl VM {
     /// Creates an empty chunk and passes it to the compiler,
     /// executes resulting bytecode.
     pub fn interpret(&mut self,  source : &str) -> InterpretResult {
-        let compiler = Compiler::new(source);
+        let mut compiler = Compiler::new(source);
 
         let func = compiler.compile();
 

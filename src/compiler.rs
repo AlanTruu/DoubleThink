@@ -5,11 +5,11 @@ use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
 use ustr::Ustr;
 use std::iter::Peekable;
-use std::ptr;
+use std::ptr::{self, null, replace};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::vec::IntoIter;
-use std::mem::discriminant;
+use std::mem::{discriminant, swap};
 use std::rc::Rc;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
@@ -66,6 +66,7 @@ enum FunctionType {
 
 pub struct Compiler {
     pub tokens :  Peekable<std::vec::IntoIter<Token>>,
+    pub chunk : *mut Chunk,
     pub function : Option<Rc<ObjFunction>>,
     pub function_type : FunctionType,
     pub locals : Vec<Local>,
@@ -94,6 +95,7 @@ impl Compiler {
 
         Self {
             tokens : init_scanner(source).into_iter().peekable(),
+            chunk : Box::into_raw(Box::new(Chunk::new())),
             function : None,
             function_type : FunctionType::Function,
             // locals : Vec::with_capacity(u8::MAX as usize + 1),
@@ -110,33 +112,42 @@ impl Compiler {
         self.tokens.len()
     }
 
-    pub fn compile(mut self) -> Option<Rc<ObjFunction>> {
-        let chunk = Box::into_raw(Box::new(Chunk::new()));
+    pub fn compile(&mut self) -> Option<Rc<ObjFunction>> {
+        // let chunk = Box::into_raw(Box::new(Chunk::new()));
 
         loop {
             if let None = self.tokens.peek() {
                 break;
             }
 
-            declaration(&mut self, chunk);
+            declaration(self, self.chunk);
         }
 
         if HAS_ERROR.load(Relaxed) {
             return None
         }
 
-        self.end_compiler(chunk);
-
-        self.function
+        self.end_compiler()
     }
 
-    fn end_compiler(&mut self, chunk : *mut Chunk) {
-        emit_byte(chunk, Instruction::Ret as u8, 67);
+    fn end_compiler(&mut self) -> Option<Rc<ObjFunction>> {
+        emit_byte(self.chunk, Instruction::Ret as u8, 67);
         unsafe {
             // disassemble_chunk(&*chunk, "DEBUG CHUNK");
-            let chunk = Box::from_raw(chunk);
+
+            if self.chunk.is_null() {
+                eprintln!("Chunk is null");
+                return None
+            }
+
+            // eat chunk object and set pointer to null
+            let chunk = Box::from_raw(self.chunk);
+            self.chunk = ptr::null_mut();
+
+            // Create ObjFunction with chunk
             let obj_func = ObjFunction::with_chunk(0, "".into(), *chunk);
             self.function = Some(Rc::new(obj_func));
+            self.function.clone()
         }
     }
 }
@@ -146,7 +157,9 @@ fn expression(compiler : &mut Compiler, chunk : *mut Chunk) {
 }
 
 fn declaration(compiler : &mut Compiler, chunk : *mut Chunk) {
-    if let Some(var_token) = compiler.tokens.next_if(|tok| if let TokenType::Var = tok.get_type() {true} else {false}) {
+    if let Some(func_token) = eat_token(&mut compiler.tokens, TokenType::Func) {
+        func_declaration(compiler, chunk, &func_token);
+    } else if let Some(var_token) = compiler.tokens.next_if(|tok| if let TokenType::Var = tok.get_type() {true} else {false}) {
         var_declaration(compiler, chunk, &var_token);
     } else {
         statement(compiler, chunk);
@@ -420,6 +433,54 @@ fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
         error_at(left_brace, "expected '}' after block");
         return
     };
+}
+
+fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, func_type : FunctionType) {
+    let func_chunk = Box::into_raw(Box::new(Chunk::new()));
+
+    // swap pointers
+    let old = compiler.chunk;
+    compiler.chunk = func_chunk;
+
+    begin_scope(compiler);
+
+    let Some(_left_paren) = eat_token(&mut compiler.tokens, TokenType::LeftParen) else {
+        error_at(func_token, "Expect '(' before function name");
+        return
+    };
+
+    let Some(_right_paren) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
+        error_at(func_token, "Expect ')' after params");
+        return
+    };
+
+    let Some(left_brace) = eat_token(&mut compiler.tokens, TokenType::LeftBrace) else {
+        error_at(func_token, "Expect '{' before function body");
+        return
+    };
+    block(compiler, chunk, &left_brace);
+
+    let func_or_none = compiler.end_compiler();
+    emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, Value::Function(func_or_none.unwrap())), func_token.get_line());
+
+    // swap back pointers
+    compiler.chunk = old;
+}
+
+fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
+    let Some(id) = parse_variable(compiler, chunk, func_token) else {
+        error_at(func_token, "Expect function name");
+        return
+    };
+
+    // No need to mark initialized if the function is global
+    if compiler.scope_depth > 0 {
+        compiler.locals.last_mut().unwrap().depth = Some(compiler.scope_depth);
+    }
+
+    function(compiler, chunk, func_token);
+
+    define_variable(compiler, chunk, id, func_token.get_line());
 }
 
 fn begin_scope(compiler : &mut Compiler) {
