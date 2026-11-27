@@ -478,7 +478,7 @@ fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &
         compiler.locals.last_mut().unwrap().depth = Some(compiler.scope_depth);
     }
 
-    function(compiler, chunk, func_token);
+    function(compiler, chunk, func_token, FunctionType::Function);
 
     define_variable(compiler, chunk, id, func_token.get_line());
 }
