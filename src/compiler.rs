@@ -3,7 +3,7 @@ use crate::debug::disassemble_chunk;
 use crate::object::ObjFunction;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
-use ustr::Ustr;
+use ustr::{Ustr, ustr};
 use std::iter::Peekable;
 use std::ptr::{self, null, replace};
 use std::sync::atomic::AtomicBool;
@@ -17,7 +17,7 @@ static HAS_ERROR : AtomicBool = AtomicBool::new(false);
 type Rule = (Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Precedence);
 
 const RULES : [Rule ; 40] = [
-    (Some(grouping), None, Precedence::None), // left paren
+    (Some(grouping), Some(call), Precedence::Call), // left paren
     (None, None, Precedence::None), // right paren
     (None, None, Precedence::None), // left brace
     (None, None, Precedence::None), // right brace
@@ -127,11 +127,12 @@ impl Compiler {
             return None
         }
 
-        self.end_compiler()
+        self.end_compiler(0, "".into())
     }
 
-    fn end_compiler(&mut self) -> Option<Rc<ObjFunction>> {
-        emit_byte(self.chunk, Instruction::Ret as u8, 67);
+    /// Generate Function from current chunk.
+    fn end_compiler(&mut self, arity : u8, name : Ustr) -> Option<Rc<ObjFunction>> {
+        emit_return(self.chunk);
         unsafe {
             // disassemble_chunk(&*chunk, "DEBUG CHUNK");
 
@@ -145,7 +146,7 @@ impl Compiler {
             self.chunk = ptr::null_mut();
 
             // Create ObjFunction with chunk
-            let obj_func = ObjFunction::with_chunk(0, "".into(), *chunk);
+            let obj_func = ObjFunction::with_chunk(arity, name, *chunk);
             self.function = Some(Rc::new(obj_func));
             self.function.clone()
         }
@@ -173,7 +174,8 @@ fn declaration(compiler : &mut Compiler, chunk : *mut Chunk) {
 fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) {
     let line_number = var_token.get_line();
 
-    let Some(index) = parse_variable(compiler, chunk, var_token) else {
+    let (Some(index), _) = parse_variable(compiler, chunk, var_token) else {
+        error_at(var_token, "expect variable name");
         return
     };
 
@@ -191,20 +193,20 @@ fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &To
     define_variable(compiler, chunk, index, line_number);
 }
 
-fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) -> Option<u8> {
+/// Parse identifier and return its index in constants table.
+fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) -> (Option<u8>, Ustr) {
     let Some(global) = compiler.tokens.next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
-        error_at(var_token, "expect variable name");
-        return None
+        return (None, ustr(""))
     };
 
     declare_variable(compiler, &global);
     if compiler.scope_depth > 0 {
-        return Some(0)
+        return (Some(0), global.get_lexeme())
     }
 
     let index = make_constant(chunk, Value::Identifier(global.get_lexeme()));
 
-    Some(index)
+    (Some(index), global.get_lexeme())
 }
 
 fn declare_variable(compiler : &mut Compiler, name : &Token) {
@@ -242,6 +244,37 @@ fn define_variable(compiler : &mut Compiler, chunk : *mut Chunk, global : u8, li
     }
 
     emit_bytes(chunk, Instruction::DefGlobal as u8, global, line);
+}
+
+fn arg_list(compiler : &mut Compiler, chunk : *mut Chunk, left_paren : &Token) -> u8 {
+    let mut count = 0;
+    loop {
+        let peek = compiler.tokens.peek();
+
+        if let Some(token) = peek {
+            if let TokenType::RightParen = token.get_type() {
+                break
+            }
+        }
+
+        expression(compiler, chunk);
+        if count == u8::MAX {
+            error_at(left_paren, "Can't have more than 255 arguments");
+        }
+        count += 1;
+
+        let Some(_) = eat_token(&mut compiler.tokens, TokenType::Comma) else {
+            break
+        };
+    }
+
+    if let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen)  {
+
+    } else {
+        error_at(left_paren, "Expect ')' after arguments");
+    }
+
+    count
 }
 
 fn and(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
@@ -282,7 +315,21 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
         for_statement(compiler, chunk, &for_token);
     } else if let Some(on_token) = compiler.tokens.next_if(|tok| if let TokenType::On = tok.get_type() {true} else {false}) {
         on_statement(compiler, chunk, &on_token);
-    } else if let Some(while_token) = compiler.tokens.next_if(|tok| if let TokenType::While = tok.get_type() {true} else {false}) {
+    } else if let Some(return_token) = compiler.tokens.next_if(|tok| if let TokenType::Return = tok.get_type() {true} else {false}) {
+        if let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) {
+            emit_return(chunk);
+        } else {
+            expression(compiler, chunk);
+
+            let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) else {
+                error_at(&return_token, "Expect ';' after return value");
+                return
+            };
+
+            emit_byte(chunk, Instruction::Ret as u8, return_token.get_line());
+        }
+    }
+    else if let Some(while_token) = compiler.tokens.next_if(|tok| if let TokenType::While = tok.get_type() {true} else {false}) {
         while_statement(compiler, chunk, &while_token);
     } else if let Some(left_brace) = compiler.tokens.next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
         begin_scope(compiler);
@@ -435,7 +482,7 @@ fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
     };
 }
 
-fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, func_type : FunctionType) {
+fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, name : Ustr, func_type : FunctionType) {
     let func_chunk = Box::into_raw(Box::new(Chunk::new()));
 
     // swap pointers
@@ -449,6 +496,30 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, f
         return
     };
 
+    // Get function params
+    let mut arity : u8 = 0;
+
+    loop {
+        let (index, name) = parse_variable(compiler, compiler.chunk, func_token);
+        if let None = index {
+            break
+        }
+
+        arity += 1;
+
+        if arity > u8::MAX {
+            error_at(func_token, "Can't have more than 255 parameters");
+            return
+        }
+
+        let constant = index.unwrap();
+        define_variable(compiler, compiler.chunk, constant, func_token.get_line());
+
+        let Some(comma_token) = eat_token(&mut compiler.tokens, TokenType::Comma) else {
+            break
+        };
+    }
+
     let Some(_right_paren) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
         error_at(func_token, "Expect ')' after params");
         return
@@ -458,9 +529,11 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, f
         error_at(func_token, "Expect '{' before function body");
         return
     };
-    block(compiler, chunk, &left_brace);
 
-    let func_or_none = compiler.end_compiler();
+    block(compiler, compiler.chunk, &left_brace);
+    end_scope(compiler, chunk, func_token);
+
+    let func_or_none = compiler.end_compiler(arity, name);
     emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, Value::Function(func_or_none.unwrap())), func_token.get_line());
 
     // swap back pointers
@@ -468,7 +541,7 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, f
 }
 
 fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
-    let Some(id) = parse_variable(compiler, chunk, func_token) else {
+    let (Some(id), name) = parse_variable(compiler, chunk, func_token) else {
         error_at(func_token, "Expect function name");
         return
     };
@@ -478,7 +551,7 @@ fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &
         compiler.locals.last_mut().unwrap().depth = Some(compiler.scope_depth);
     }
 
-    function(compiler, chunk, func_token, FunctionType::Function);
+    function(compiler, chunk, func_token, name, FunctionType::Function);
 
     define_variable(compiler, chunk, id, func_token.get_line());
 }
@@ -582,6 +655,11 @@ fn binary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_
         TokenType::LessEqual => emit_bytes(chunk, Instruction::Greater as u8, Instruction::Not as u8, line_number),
         _ => return
     }
+}
+
+fn call(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_assign : bool) {
+    let arg_count = arg_list(compiler, chunk, operator);
+    emit_bytes(chunk, Instruction::Call as u8, arg_count, operator.get_line());
 }
 
 fn literal(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
@@ -764,6 +842,12 @@ fn emit_jump(chunk : *mut Chunk, instruction : u8,  line : usize) -> usize {
 
 fn emit_constant(chunk : *mut Chunk, value : Value, line : usize) {
     emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, value), line);
+}
+
+fn emit_return(chunk : *mut Chunk) {
+    // 999 Will serve as sentinel value
+    emit_byte(chunk, Instruction::Nil as u8, 999);
+    emit_byte(chunk, Instruction::Ret as u8, 999);
 }
 
 /// Patches in jump length into the given offset slots.

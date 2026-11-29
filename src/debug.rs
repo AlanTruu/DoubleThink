@@ -47,6 +47,7 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x15 => jump_instruction("OP_JUMP_FALSE",1, offset, chunk),
         0x16 => jump_instruction("OP_JUMP", 1, offset, chunk),
         0x17 => jump_instruction("OP_LOOP", -1, offset, chunk),
+        0x18 => byte_instruction("OP_CALL", offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;

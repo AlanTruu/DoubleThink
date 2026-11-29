@@ -1,10 +1,8 @@
-on (5 > 2 and nil) {
+on (5 > 2 and truth) {
     redact "YEAH BABY";
-} otherwise on (truth) {
-    redact "Always";
-} otherwise {
-    redact "Aw man :(";
 }
+
+redact "Aw man :(";
 
 on (5 < 2 or truth) {
     redact "YEAH BABY";

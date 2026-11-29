@@ -19,6 +19,7 @@ pub fn run_file(path : PathBuf) -> ExitCode  {
         InterpretResult::CompileError => ExitCode::from(65),
         InterpretResult::RuntimeError(_, _) => {
             report_runtime_err(&result);
+            // vm.stack_trace();
             ExitCode::from(70)
         },
         _ => ExitCode::SUCCESS

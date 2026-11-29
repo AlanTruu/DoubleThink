@@ -4,13 +4,14 @@ use crate::chunks::{Chunk, Value};
 
 #[derive(Debug, Clone)]
 pub struct ObjFunction {
-    arity : usize,
+    arity : u8,
     chunk : Chunk,
     name : Ustr
 }
 
 impl ObjFunction {
-    pub fn new(arity : usize, name : Ustr) -> Self {
+    /// Create a new function object with arity and name.
+    pub fn new(arity : u8, name : Ustr) -> Self {
         Self {
             arity,
             chunk : Chunk::new(),
@@ -18,7 +19,7 @@ impl ObjFunction {
         }
     }
 
-    pub fn with_chunk(arity : usize, name : Ustr, chunk : Chunk) -> Self  {
+    pub fn with_chunk(arity : u8, name : Ustr, chunk : Chunk) -> Self  {
         Self {
             arity,
             chunk,
@@ -38,7 +39,7 @@ impl ObjFunction {
         self.chunk.get_lines()
     }
 
-    pub fn set_arity(&mut self, new_arity : usize) {
+    pub fn set_arity(&mut self, new_arity : u8) {
         self.arity = new_arity;
     }
 
@@ -46,7 +47,7 @@ impl ObjFunction {
         self.name = new_name;
     }
 
-    pub fn get_arity(&self) -> usize {
+    pub fn get_arity(&self) -> u8 {
         self.arity
     }
 

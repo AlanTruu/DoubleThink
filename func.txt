@@ -1,0 +1,27 @@
+func are_we_there_yet() {
+    redact "naur";
+}
+
+var f = 60;
+var s = 7;
+func add(first, second) {
+    return first + second;
+}
+
+var str_1 = "SIX";
+var str_2 = "SEVEN";
+
+are_we_there_yet();
+redact add(f, s);
+redact add(str_1, str_2);
+
+func this_that(n) {
+    on (n < 10) {
+        return n;
+    } otherwise {
+        return n + 1;
+    }
+}
+
+redact this_that(9);
+redact this_that(11);

@@ -31,6 +31,7 @@ pub enum Instruction {
     JumpFalse = 0x15,
     Jump = 0x16,
     Loop = 0x17,
+    Call = 0x18,
 }
 
 #[derive(Clone, Debug)]
@@ -52,7 +53,7 @@ impl fmt::Display for Value {
             Value::Nil => write!(f, "Nil"),
             Value::String(s) => write!(f, "{}", s),
             Value::Identifier(u) => write!(f, "{}", u),
-            Value::Function(func) => write!(f, "{:?}", *func)
+            Value::Function(func) => write!(f, "{}", func.get_name())
         }
     }
 }

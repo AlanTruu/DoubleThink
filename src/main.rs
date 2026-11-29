@@ -9,7 +9,7 @@ fn main() {
     if args.len() == 1 {
         println!("Running repl");
         repl();
-    } else if args.len() == 2 {
+    } else if args.len() >= 2 {
         let path = &args[1];
 
         let interpreter_start = Instant::now();

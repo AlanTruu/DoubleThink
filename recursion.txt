@@ -1,0 +1,9 @@
+func recurse(n) {
+    on (n == 0) {
+        return 0;
+    }
+
+    return n + recurse(n-1);
+}
+
+redact recurse(2);

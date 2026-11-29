@@ -8,7 +8,7 @@ use crate::debug::disassemble_instruction;
 use crate::object::ObjFunction;
 use crate::vm::InterpretResult::RuntimeError;
 
-const DEBUG : bool = false;
+const DEBUG : bool = true;
 const FRAMES_MAX : usize = 64;
 const STACK_MAX : usize = 256 * FRAMES_MAX;
 
@@ -52,6 +52,21 @@ impl VM {
         }
     }
 
+    pub fn stack_trace(&self) {
+        for frame in self.frames.iter().rev() {
+            unsafe {
+                let instruction = frame.ip.offset_from(frame.function.get_code().as_ptr());
+                eprintln!("[line {}] in {}", instruction, frame.function.get_lines().get(instruction as usize).unwrap())
+            }
+
+            if frame.function.get_name() == "" {
+                eprintln!("Func: Script")
+            } else {
+                eprintln!("Func: {}", frame.function.get_name())
+            }
+        }
+    }
+
     pub fn clean_memory(&mut self) {
 
     }
@@ -68,11 +83,12 @@ impl VM {
             return InterpretResult::CompileError
         }
 
-
+        // Get main function, set up stack and callframe
         let func_rc = func.unwrap();
+        let copy = Rc::clone(&func_rc);
         self.stack.push(Value::Function(Rc::clone(&func_rc)));
         self.frames.push(CallFrame::new(func_rc, self.stack.as_mut_ptr()));
-
+        // call(copy, 0, &mut self.stack);
 
         let result = self.run();
 
@@ -128,7 +144,28 @@ impl VM {
             match byte {
                 // return
                 0x00 => {
-                    return InterpretResult::Ok
+                    let result = self.stack.pop().unwrap();
+                    let call_frame = self.frames.pop().unwrap();
+
+
+                    if self.frames.is_empty() {
+                        self.stack.pop();
+                        return InterpretResult::Ok
+                    }
+
+                    unsafe {
+                        let window_size = self.stack.as_mut_ptr().add(self.stack.len() - 1).offset_from(call_frame.slots);
+                        for _ in 0..=window_size {
+                            self.stack.pop();
+                        }
+                    }
+
+                    self.stack.push(result);
+
+                    unsafe {
+                        frame = self.frames.as_mut_ptr().add(self.frames.len() - 1);
+
+                    }
                 }
                 // constant
                 0x01 => {
@@ -159,7 +196,8 @@ impl VM {
                         let mut new_string = s_1.as_str().to_owned();
                         new_string.push_str(&s_2);
                         self.stack.push(Value::String(Ustr::from(&new_string)));
-                    } else if let Some(_) = b && let Some(_) = a {
+                    } else if let Some(u1) = b && let Some(u2) = a {
+                        eprintln!("Type b {} Type a {}", u1, u2);
                         return InterpretResult::RuntimeError("Cannot add values of differing types", index)
                     }
                     else {
@@ -363,10 +401,61 @@ impl VM {
                         (*frame).ip = (*frame).ip.sub(offset as usize);
                     }
                 }
+                // Call
+                0x18 => {
+                    if self.frames.len() == FRAMES_MAX - 1 {
+                        return InterpretResult::RuntimeError("Stack overflow", index)
+                    }
+
+                    let(arg_count_or_none, _) = read_byte(frame);
+                    let arg_count = arg_count_or_none.unwrap();
+                    let func = self.stack.iter().nth_back(arg_count as usize).unwrap().clone();
+
+                    match call_value(func, arg_count, &mut self.stack) {
+                        Ok(new_frame) => {
+                            self.frames.push(new_frame);
+
+                            frame = self.frames.as_mut_ptr();
+
+                            unsafe {
+                                frame = frame.add(self.frames.len()-1);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("{}", e);
+                            return InterpretResult::RuntimeError("Function call failure", index)
+                        }
+                    }
+                }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }
         InterpretResult::Ok
+    }
+}
+
+fn call_value(func : Value, arg_count : u8, stack : &mut [Value]) -> Result<CallFrame, String> {
+    let Value::Function(f) = func else {
+        eprintln!("Non-callable object type");
+        return Err("Type cannot be called".into())
+    };
+
+    if f.get_arity() != arg_count {
+        return Err(format!("Expected {} arguments but got {}", f.get_arity(), arg_count))
+    }
+
+    Ok(call(f.clone(), arg_count, stack))
+}
+
+fn call(func : Rc<ObjFunction>, arg_count : u8, stack : &mut [Value]) -> CallFrame {
+
+    let length = stack.len();
+    let slots = length - arg_count as usize - 1;
+
+    unsafe {
+        let base_pointer = stack.as_mut_ptr().add(slots);
+        let new_frame = CallFrame::new(func, base_pointer);
+        new_frame
     }
 }
 
