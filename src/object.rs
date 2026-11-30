@@ -66,4 +66,5 @@ impl ObjFunction {
 
 pub trait NativeFn : Debug {
     fn call(&self, base_ptr : *mut Value) -> Value;
+    fn get_arity(&self) -> u8;
 }

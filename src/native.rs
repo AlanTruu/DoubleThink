@@ -13,4 +13,8 @@ impl NativeFn for Clock {
             Err(_) => Value::Nil
         }
     }
+
+    fn get_arity(&self) -> u8 {
+        0
+    }
 }

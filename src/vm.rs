@@ -424,6 +424,13 @@ impl VM {
                             }
                         },
                         Value::NativeFunction(native) => {
+                            let arity = native.get_arity();
+
+                            if arg_count != arity {
+                                eprintln!("Expected {} arguments but got {}", arity, arg_count);
+                                return InterpretResult::RuntimeError("Arguments to this function are wrong", index)
+                            }
+
                             let val = call_native(native, arg_count as usize, &mut self.stack);
 
                             for _ in 0..=arg_count {
@@ -442,7 +449,7 @@ impl VM {
     }
 }
 
-fn call_native(func : Rc<dyn NativeFn>, arg_count : usize,stack : &mut [Value]) -> Value {
+fn call_native(func : Rc<dyn NativeFn>, arg_count : usize, stack : &mut [Value]) -> Value {
     let length = stack.len();
     let slots = length - arg_count as usize - 1;
 
