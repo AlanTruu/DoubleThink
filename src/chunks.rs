@@ -1,6 +1,6 @@
 use std::{fmt, rc::Rc};
 use ustr::Ustr;
-use crate::object::ObjFunction;
+use crate::object::{ObjFunction, NativeFn};
 
 pub const DEFAULT_CAPACITY : usize = 8;
 
@@ -41,7 +41,8 @@ pub enum Value {
     Nil,
     String(Ustr),
     Identifier(Ustr),
-    Function(Rc<ObjFunction>)
+    Function(Rc<ObjFunction>),
+    NativeFunction(Rc<dyn NativeFn>)
 }
 
 impl fmt::Display for Value {
@@ -53,7 +54,8 @@ impl fmt::Display for Value {
             Value::Nil => write!(f, "Nil"),
             Value::String(s) => write!(f, "{}", s),
             Value::Identifier(u) => write!(f, "{}", u),
-            Value::Function(func) => write!(f, "{}", func.get_name())
+            Value::Function(func) => write!(f, "{}", func.get_name()),
+            Value::NativeFunction(_) => write!(f, "<native fn>")
         }
     }
 }

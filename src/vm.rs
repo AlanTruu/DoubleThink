@@ -2,13 +2,14 @@ use std::ptr;
 use std::mem::discriminant;
 use std::rc::Rc;
 use ustr::{Ustr, UstrMap, ustr};
-use crate::chunks::{Chunk, Value};
+use crate::chunks::{Value};
 use crate::compiler::Compiler;
 use crate::debug::disassemble_instruction;
-use crate::object::ObjFunction;
+use crate::object::{NativeFn, ObjFunction};
 use crate::vm::InterpretResult::RuntimeError;
+use crate::native::Clock;
 
-const DEBUG : bool = true;
+const DEBUG : bool = false;
 const FRAMES_MAX : usize = 64;
 const STACK_MAX : usize = 256 * FRAMES_MAX;
 
@@ -45,9 +46,12 @@ impl CallFrame {
 
 impl VM {
     pub fn new() -> Self {
+        let mut globals = UstrMap::default();
+        globals.insert("clock".into(), Value::NativeFunction(Rc::new(Clock)));
+
         Self {
             stack : Vec::with_capacity(STACK_MAX),
-            globals : UstrMap::default(),
+            globals : globals,
             frames : Vec::with_capacity(FRAMES_MAX)
         }
     }
@@ -85,7 +89,6 @@ impl VM {
 
         // Get main function, set up stack and callframe
         let func_rc = func.unwrap();
-        let copy = Rc::clone(&func_rc);
         self.stack.push(Value::Function(Rc::clone(&func_rc)));
         self.frames.push(CallFrame::new(func_rc, self.stack.as_mut_ptr()));
         // call(copy, 0, &mut self.stack);
@@ -341,13 +344,13 @@ impl VM {
                 }
                 // Get Local
                 0x13 => {
-                    let (byte_or_none, index_or_none) = read_byte(frame);
+                    let (byte_or_none, _) = read_byte(frame);
 
                     let Some(byte) = byte_or_none else {
                         return InterpretResult::RuntimeError("No bytes to read", index)
                     };
 
-                    let Some(value) = self.stack.get(byte as usize) else {
+                    let Some(_) = self.stack.get(byte as usize) else {
                         return InterpretResult::RuntimeError("No local value to read from stack", index)
                     };
 
@@ -358,7 +361,7 @@ impl VM {
                 }
                 // Set Local
                 0x14 => {
-                    let(byte_or_none, index_or_none) = read_byte(frame);
+                    let(byte_or_none, _) = read_byte(frame);
 
                     let Some(byte) = byte_or_none else {
                         return InterpretResult::RuntimeError("No bytes to read", index)
@@ -411,20 +414,25 @@ impl VM {
                     let arg_count = arg_count_or_none.unwrap();
                     let func = self.stack.iter().nth_back(arg_count as usize).unwrap().clone();
 
-                    match call_value(func, arg_count, &mut self.stack) {
-                        Ok(new_frame) => {
-                            self.frames.push(new_frame);
-
+                    match func {
+                        Value::Function(f) => {
+                            call_value(f, arg_count, &mut self.stack, &mut self.frames);
                             frame = self.frames.as_mut_ptr();
 
                             unsafe {
                                 frame = frame.add(self.frames.len()-1);
                             }
+                        },
+                        Value::NativeFunction(native) => {
+                            let val = call_native(native, arg_count as usize, &mut self.stack);
+
+                            for _ in 0..=arg_count {
+                                self.stack.pop();
+                            }
+
+                            self.stack.push(val);
                         }
-                        Err(e) => {
-                            eprintln!("{}", e);
-                            return InterpretResult::RuntimeError("Function call failure", index)
-                        }
+                        _ => todo!()
                     }
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
@@ -434,17 +442,22 @@ impl VM {
     }
 }
 
-fn call_value(func : Value, arg_count : u8, stack : &mut [Value]) -> Result<CallFrame, String> {
-    let Value::Function(f) = func else {
-        eprintln!("Non-callable object type");
-        return Err("Type cannot be called".into())
-    };
+fn call_native(func : Rc<dyn NativeFn>, arg_count : usize,stack : &mut [Value]) -> Value {
+    let length = stack.len();
+    let slots = length - arg_count as usize - 1;
 
-    if f.get_arity() != arg_count {
-        return Err(format!("Expected {} arguments but got {}", f.get_arity(), arg_count))
+    unsafe {
+        let base_ptr = stack.as_mut_ptr().add(slots);
+        func.call(base_ptr)
+    }
+}
+
+fn call_value(func : Rc<ObjFunction>, arg_count : u8, stack : &mut [Value], frames : &mut Vec<CallFrame>) {
+    if func.get_arity() != arg_count {
+        eprintln!("Expected {} arguments but got {}", func.get_arity(), arg_count);
     }
 
-    Ok(call(f.clone(), arg_count, stack))
+    frames.push(call(func.clone(), arg_count, stack));
 }
 
 fn call(func : Rc<ObjFunction>, arg_count : u8, stack : &mut [Value]) -> CallFrame {
@@ -484,8 +497,6 @@ pub fn read_short(ptr : *mut CallFrame) -> Option<u16> {
         (*ptr).ip = (*ptr).ip.add(2);
 
         let short = u16::from((*((*ptr).ip.sub(2)) as u16) << 8u8 | *((*ptr).ip.sub(1)) as u16);
-
-
 
         Some(short)
     }

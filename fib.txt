@@ -4,4 +4,6 @@ func fib(n) {
     return fib(n-1) + fib(n-2);
 }
 
+var time_1 = clock();
 redact fib(35);
+redact clock() - time_1;

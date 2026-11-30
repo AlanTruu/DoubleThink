@@ -1,5 +1,4 @@
 use double_think::utils::{run_file, repl};
-use ustr::{Ustr, string_cache_iter};
 use std::env;
 use std::time::Instant;
 

@@ -1,5 +1,5 @@
 use ustr::Ustr;
-
+use std::fmt::Debug;
 use crate::chunks::{Chunk, Value};
 
 #[derive(Debug, Clone)]
@@ -62,4 +62,8 @@ impl ObjFunction {
     pub fn get_chunk_mut(&mut self) -> &mut Chunk {
         &mut self.chunk
     }
+}
+
+pub trait NativeFn : Debug {
+    fn call(&self, base_ptr : *mut Value) -> Value;
 }

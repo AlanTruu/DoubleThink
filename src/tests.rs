@@ -1,7 +1,7 @@
 use std::assert_matches;
-use crate::compiler::{self, Compiler};
+use crate::compiler::{Compiler};
 use crate::scanner::init_scanner;
-use crate::scanner::{Token, TokenType};
+use crate::scanner::{TokenType};
 use crate::vm::{InterpretResult, VM};
 
 

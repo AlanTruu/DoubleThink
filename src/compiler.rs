@@ -1,15 +1,14 @@
 use crate::chunks::{Chunk, Instruction, Value};
-use crate::debug::disassemble_chunk;
 use crate::object::ObjFunction;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
 use ustr::{Ustr, ustr};
 use std::iter::Peekable;
-use std::ptr::{self, null, replace};
+use std::ptr::{self};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::vec::IntoIter;
-use std::mem::{discriminant, swap};
+use std::mem::{discriminant};
 use std::rc::Rc;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
@@ -194,7 +193,7 @@ fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &To
 }
 
 /// Parse identifier and return its index in constants table.
-fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) -> (Option<u8>, Ustr) {
+fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, _var_token : &Token) -> (Option<u8>, Ustr) {
     let Some(global) = compiler.tokens.next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
         return (None, ustr(""))
     };
@@ -500,7 +499,7 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
     let mut arity : u8 = 0;
 
     loop {
-        let (index, name) = parse_variable(compiler, compiler.chunk, func_token);
+        let (index, _) = parse_variable(compiler, compiler.chunk, func_token);
         if let None = index {
             break
         }
@@ -515,7 +514,7 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
         let constant = index.unwrap();
         define_variable(compiler, compiler.chunk, constant, func_token.get_line());
 
-        let Some(comma_token) = eat_token(&mut compiler.tokens, TokenType::Comma) else {
+        let Some(_) = eat_token(&mut compiler.tokens, TokenType::Comma) else {
             break
         };
     }
