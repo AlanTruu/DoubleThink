@@ -5,7 +5,7 @@ use ustr::{Ustr, UstrMap, ustr};
 use crate::chunks::{Value};
 use crate::compiler::{Compiler, MAX_UPS};
 use crate::debug::disassemble_instruction;
-use crate::object::{NativeFn, ObjFunction};
+use crate::object::{ClosureObj, NativeFn, ObjFunction};
 use crate::vm::InterpretResult::RuntimeError;
 use crate::native::Clock;
 
@@ -20,7 +20,7 @@ pub struct VM {
 }
 
 pub struct CallFrame {
-    function : Rc<ObjFunction>,
+    function : Rc<ClosureObj>,
     ip : *const u8,
     slots : *mut Value
 }
@@ -31,7 +31,7 @@ pub struct ObjUp {
 }
 
 impl CallFrame {
-    pub fn new(function : Rc<ObjFunction>, slots : *mut Value) -> Self{
+    pub fn new(function : Rc<ClosureObj>, slots : *mut Value) -> Self{
         let ip = function.get_code().as_ptr();
         Self {
             function,
@@ -81,8 +81,9 @@ impl VM {
 
         // Get main function, set up stack and callframe
         let func_rc = func.unwrap();
-        self.stack.push(Value::Closure { func: Rc::clone(&func_rc), up_vals : Rc::new(vec![ptr::null_mut(); MAX_UPS as usize]) });
-        self.frames.push(CallFrame::new(func_rc, self.stack.as_mut_ptr()));
+        let closure = Rc::new(func_rc.to_closure());
+        self.stack.push(Value::Closure(Rc::clone(&closure)));
+        self.frames.push(CallFrame::new(closure, self.stack.as_mut_ptr()));
 
         let result = self.run();
 
@@ -402,8 +403,8 @@ impl VM {
                     let func = self.stack.iter().nth_back(arg_count as usize).unwrap().clone();
 
                     match func {
-                        Value::Closure { func, up_vals } => {
-                            call_value(func, arg_count, &mut self.stack, &mut self.frames);
+                        Value::Closure(closure) => {
+                            call_value(closure, arg_count, &mut self.stack, &mut self.frames);
                             frame = self.frames.as_mut_ptr();
 
                             unsafe {
@@ -429,22 +430,23 @@ impl VM {
                         _ => todo!()
                     }
                 }
+                // Closure
                 0x19 => {
                     let func = read_constant(frame).unwrap();
 
                     match func {
-                        Value::Closure { func, up_vals } => {
-                            let up_count = func.get_up();
-                            let mut closure = Value::Closure { func: Rc::clone(&func), up_vals };
+                        Value::Closure(closure) => {
+                            let up_count = closure.get_up();
+                            let mut closure = Value::Closure(closure);
 
-//                             for i in 0..up_count {
-//                                 let (is_local, _) = read_byte(frame);
-//                                 let (index, _) = read_byte(frame);
-//
-//                                 if is_local.unwrap() == 1 {
-//
-//                                 }
-//                             }
+                            for i in 0..up_count {
+                                let (is_local, _) = read_byte(frame);
+                                let (index, _) = read_byte(frame);
+
+                                if is_local.unwrap() == 1 {
+
+                                }
+                            }
 
 
                             self.stack.push(closure);
@@ -471,7 +473,7 @@ fn call_native(func : Rc<dyn NativeFn>, arg_count : usize, stack : &mut [Value])
     }
 }
 
-fn call_value(func : Rc<ObjFunction>, arg_count : u8, stack : &mut [Value], frames : &mut Vec<CallFrame>) {
+fn call_value(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value], frames : &mut Vec<CallFrame>) {
     if func.get_arity() != arg_count {
         eprintln!("Expected {} arguments but got {}", func.get_arity(), arg_count);
     }
@@ -479,7 +481,7 @@ fn call_value(func : Rc<ObjFunction>, arg_count : u8, stack : &mut [Value], fram
     frames.push(call(func.clone(), arg_count, stack));
 }
 
-fn call(func : Rc<ObjFunction>, arg_count : u8, stack : &mut [Value]) -> CallFrame {
+fn call(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value]) -> CallFrame {
 
     let length = stack.len();
     let slots = length - arg_count as usize - 1;

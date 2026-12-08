@@ -1,6 +1,6 @@
 use std::{fmt, ptr, rc::Rc};
 use ustr::Ustr;
-use crate::object::{ObjFunction, NativeFn};
+use crate::object::{ClosureObj, NativeFn, ObjFunction};
 use crate::vm::ObjUp;
 
 pub const DEFAULT_CAPACITY : usize = 8;
@@ -47,10 +47,7 @@ pub enum Value {
     Identifier(Ustr),
     Function(Rc<ObjFunction>),
     NativeFunction(Rc<dyn NativeFn>),
-    Closure {
-        func : Rc<ObjFunction>,
-        up_vals : Rc<Vec<*mut ObjUp>>
-    }
+    Closure(Rc<ClosureObj>)
 }
 
 impl fmt::Display for Value {
@@ -64,7 +61,7 @@ impl fmt::Display for Value {
             Value::Identifier(u) => write!(f, "{}", u),
             Value::Function(func) => write!(f, "{}", func.get_name()),
             Value::NativeFunction(_) => write!(f, "<native fn>"),
-            Value::Closure { func : _, up_vals : _} => write!(f, "<Closure>")
+            Value::Closure(closure) => write!(f, "<Closure>")
         }
     }
 }

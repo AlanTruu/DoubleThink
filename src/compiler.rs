@@ -610,7 +610,7 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
         let fun = func_or_none.unwrap();
         let line = func_token.get_line();
 
-        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure { func : Rc::clone(&fun), up_vals : Rc::new(vec![ptr::null_mut(); MAX_UPS as usize]) }), line);
+        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure(Rc::new(fun.to_closure()))), line);
 
         for i in 0..fun.get_up() as usize {
             let byte = {

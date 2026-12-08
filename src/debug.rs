@@ -56,7 +56,7 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
 
             let func = chunk.get_values().get(*constant as usize).unwrap();
             match func {
-                Value::Closure {func, up_vals : _} => {
+                Value::Closure(func) => {
                     for i in 0..func.get_up() {
                         let is_local = chunk.get_code().get(offset);
                         offset += 1;
