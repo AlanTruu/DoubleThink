@@ -35,3 +35,24 @@ fn test_vm() {
 
     assert_matches!(vm.interpret(test_line), InterpretResult::Ok)
 }
+
+#[test]
+fn closure() {
+    let test_line = "var x = \"this\";
+    func outer() {
+        var x = \"that\";
+
+        func inner() {
+            redact x;
+        }
+
+        inner();
+    }
+
+    outer();";
+
+    let mut vm = VM::new();
+
+    assert_matches!(vm.interpret(test_line), InterpretResult::Ok)
+
+}

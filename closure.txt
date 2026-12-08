@@ -1,0 +1,12 @@
+var x = "this";
+func outer() {
+    var x = "that";
+
+    func inner() {
+        redact x;
+    }
+
+    inner();
+}
+
+outer();

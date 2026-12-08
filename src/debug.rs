@@ -1,4 +1,4 @@
-use crate::chunks::{Chunk};
+use crate::chunks::{Chunk, Value};
 
 pub fn disassemble_chunk(chunk : &Chunk, name : &str) {
     println!("== {} ==", name);
@@ -48,6 +48,39 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x16 => jump_instruction("OP_JUMP", 1, offset, chunk),
         0x17 => jump_instruction("OP_LOOP", -1, offset, chunk),
         0x18 => byte_instruction("OP_CALL", offset, chunk),
+        0x19 => {
+            let mut offset = offset + 1;
+            let constant = chunk.get_code().get(offset).unwrap();
+            offset += 1;
+            println!("OP_CLOSURE {}", constant);
+
+            let func = chunk.get_values().get(*constant as usize).unwrap();
+            match func {
+                Value::Closure {func, up_vals : _} => {
+                    for i in 0..func.get_up() {
+                        let is_local = chunk.get_code().get(offset);
+                        offset += 1;
+                        let index = chunk.get_code().get(offset);
+                        offset += 1;
+
+                        let t = {
+                            if *is_local.unwrap() == 1u8 {
+                                "local"
+                            } else {
+                                "upval"
+                            }
+                        };
+
+                        println!("{} | {} {}", offset - 2, t, index.unwrap())
+                    }
+                },
+                _=> panic!()
+            };
+
+            offset
+        }
+        0x1a => byte_instruction("OP_GETUP", offset, chunk),
+        0x1b => byte_instruction("OP_SETUP", offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;

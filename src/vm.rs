@@ -25,6 +25,11 @@ pub struct CallFrame {
     slots : *mut Value
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ObjUp {
+    val : *mut Value
+}
+
 impl CallFrame {
     pub fn new(function : Rc<ObjFunction>, slots : *mut Value) -> Self{
         let ip = function.get_code().as_ptr();
@@ -89,7 +94,7 @@ impl VM {
 
         // Get main function, set up stack and callframe
         let func_rc = func.unwrap();
-        self.stack.push(Value::Function(Rc::clone(&func_rc)));
+        self.stack.push(Value::Closure { func: Rc::clone(&func_rc), up_vals : Vec::new() });
         self.frames.push(CallFrame::new(func_rc, self.stack.as_mut_ptr()));
         // call(copy, 0, &mut self.stack);
 
@@ -415,14 +420,14 @@ impl VM {
                     let func = self.stack.iter().nth_back(arg_count as usize).unwrap().clone();
 
                     match func {
-                        Value::Function(f) => {
-                            call_value(f, arg_count, &mut self.stack, &mut self.frames);
+                        Value::Closure { func, up_vals : _ } => {
+                            call_value(func, arg_count, &mut self.stack, &mut self.frames);
                             frame = self.frames.as_mut_ptr();
 
                             unsafe {
                                 frame = frame.add(self.frames.len()-1);
                             }
-                        },
+                        }
                         Value::NativeFunction(native) => {
                             let arity = native.get_arity();
 
@@ -441,6 +446,31 @@ impl VM {
                         }
                         _ => todo!()
                     }
+                }
+                0x19 => {
+                    let func = read_constant(frame).unwrap();
+
+                    match func {
+                        Value::Closure { func, up_vals } => {
+                            let up_count = func.get_up();
+                            let mut closure = Value::Closure { func: Rc::clone(&func), up_vals };
+                            
+                            for i in 0..up_count {
+                                let (is_local, _) = read_byte(frame);
+                                let (index, _) = read_byte(frame);
+
+                                if is_local.unwrap() == 1 {
+                                    
+                                }
+                            }
+
+
+                            self.stack.push(closure);
+                        },
+                        _ => panic!("Expected function")
+                    };
+
+
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }

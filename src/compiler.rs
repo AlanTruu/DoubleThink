@@ -4,7 +4,7 @@ use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
 use ustr::{Ustr, ustr};
 use std::iter::Peekable;
-use std::ptr::{self};
+use std::ptr::{self, null_mut};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::vec::IntoIter;
@@ -12,6 +12,7 @@ use std::mem::{discriminant};
 use std::rc::Rc;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
+const MAX_UPS : u8 = 10;
 
 type Rule = (Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Precedence);
 
@@ -58,18 +59,46 @@ const RULES : [Rule ; 40] = [
     (None, None, Precedence::None), // EOF
 ];
 
-enum FunctionType {
+pub enum FunctionType {
     Function,
-    Script
+    Script,
+    Closure
 }
 
 pub struct Compiler {
-    pub tokens :  Peekable<std::vec::IntoIter<Token>>,
+    pub tokens : *mut Peekable<std::vec::IntoIter<Token>>,
     pub chunk : *mut Chunk,
     pub function : Option<Rc<ObjFunction>>,
     pub function_type : FunctionType,
     pub locals : Vec<Local>,
     pub scope_depth : usize,
+    pub enclosing : *mut Compiler,
+    pub func_up_count : u8,
+    pub up_vals : [UpVal ; MAX_UPS as usize],
+}
+
+#[derive(Copy, Clone)]
+struct UpVal {
+    index : u8,
+    is_local : bool,
+}
+
+impl UpVal {
+    pub fn new(index : u8, is_local : bool) -> Self {
+        Self {
+            index,
+            is_local
+        }
+    }
+}
+
+impl Default for UpVal {
+    fn default() -> Self {
+        Self {
+            index : 0,
+            is_local : false
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -91,15 +120,36 @@ impl Compiler {
     pub fn new(source : &str) -> Self {
         let mut locals : Vec<Local> = Vec::with_capacity(u8::MAX as usize + 1);
         locals.push(Local::new("".into(), Some(0)));
-
+        let tokens = Box::into_raw(Box::new(init_scanner(source).into_iter().peekable()));
         Self {
-            tokens : init_scanner(source).into_iter().peekable(),
+            tokens,
             chunk : Box::into_raw(Box::new(Chunk::new())),
             function : None,
             function_type : FunctionType::Function,
             // locals : Vec::with_capacity(u8::MAX as usize + 1),
             locals,
             scope_depth : 0,
+            enclosing : null_mut(),
+            func_up_count : 0,
+            up_vals : [UpVal::default(); MAX_UPS as usize],
+        }
+    }
+
+    pub fn with_enclosing_and_tokens(tokens : *mut Peekable<std::vec::IntoIter<Token>>, enclosing : *mut Compiler, name : Ustr) -> Self {
+        let mut locals : Vec<Local> = Vec::with_capacity(u8::MAX as usize + 1);
+        locals.push(Local::new(name, Some(0)));
+
+        Self {
+            tokens,
+            chunk : Box::into_raw(Box::new(Chunk::new())),
+            function : None,
+            function_type : FunctionType::Function,
+            // locals : Vec::with_capacity(u8::MAX as usize + 1),
+            locals,
+            scope_depth : 0,
+            enclosing,
+            func_up_count : 0,
+            up_vals : [UpVal::default(); MAX_UPS as usize]
         }
     }
 
@@ -108,15 +158,20 @@ impl Compiler {
     }
 
     pub fn get_token_count(&self) -> usize {
-        self.tokens.len()
+        unsafe {
+            (*self.tokens).len()
+        }
+
     }
 
     pub fn compile(&mut self) -> Option<Rc<ObjFunction>> {
         // let chunk = Box::into_raw(Box::new(Chunk::new()));
 
         loop {
-            if let None = self.tokens.peek() {
-                break;
+            unsafe {
+                if let None = (*self.tokens).peek() {
+                    break;
+                }
             }
 
             declaration(self, self.chunk);
@@ -140,12 +195,14 @@ impl Compiler {
                 return None
             }
 
-            // eat chunk object and set pointer to null
+            // eat chunk object and set pointer to null, also set enclosing to null
             let chunk = Box::from_raw(self.chunk);
             self.chunk = ptr::null_mut();
+            self.enclosing = null_mut();
 
             // Create ObjFunction with chunk
-            let obj_func = ObjFunction::with_chunk(arity, name, *chunk);
+            let mut obj_func = ObjFunction::with_chunk(arity, name, *chunk);
+            obj_func.set_up_values(self.func_up_count);
             self.function = Some(Rc::new(obj_func));
             self.function.clone()
         }
@@ -157,17 +214,20 @@ fn expression(compiler : &mut Compiler, chunk : *mut Chunk) {
 }
 
 fn declaration(compiler : &mut Compiler, chunk : *mut Chunk) {
-    if let Some(func_token) = eat_token(&mut compiler.tokens, TokenType::Func) {
-        func_declaration(compiler, chunk, &func_token);
-    } else if let Some(var_token) = compiler.tokens.next_if(|tok| if let TokenType::Var = tok.get_type() {true} else {false}) {
-        var_declaration(compiler, chunk, &var_token);
-    } else {
-        statement(compiler, chunk);
+    unsafe {
+        if let Some(func_token) = eat_token(&mut *compiler.tokens, TokenType::Func) {
+            func_declaration(compiler, chunk, &func_token);
+        } else if let Some(var_token) = eat_token(&mut *compiler.tokens, TokenType::Var) {
+            var_declaration(compiler, chunk, &var_token);
+        } else {
+            statement(compiler, chunk);
+        }
+
+        if HAS_ERROR.load(Relaxed) {
+            synchronize(&mut *compiler.tokens);
+        }
     }
 
-    if HAS_ERROR.load(Relaxed) {
-        synchronize(&mut compiler.tokens);
-    }
 }
 
 fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &Token) {
@@ -178,34 +238,38 @@ fn var_declaration(compiler : &mut Compiler, chunk : *mut Chunk, var_token : &To
         return
     };
 
-    if let Some(_equal_token) = compiler.tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) {
-        expression(compiler, chunk);
-    } else {
-        emit_byte(chunk, Instruction::Nil as u8, line_number);
-    }
+    unsafe {
+        if let Some(_equal_token) = eat_token(&mut *compiler.tokens, TokenType::Equal) {
+            expression(compiler, chunk);
+        } else {
+            emit_byte(chunk, Instruction::Nil as u8, line_number);
+        }
 
-    let Some(_semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
-        error_at(var_token, "expect ';' after variable declaration");
-        return
-    };
+        let Some(_semicolon) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) else {
+            error_at(var_token, "expect ';' after variable declaration");
+            return
+        };
+    }
 
     define_variable(compiler, chunk, index, line_number);
 }
 
 /// Parse identifier and return its index in constants table.
 fn parse_variable(compiler : &mut Compiler, chunk : *mut Chunk, _var_token : &Token) -> (Option<u8>, Ustr) {
-    let Some(global) = compiler.tokens.next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
-        return (None, ustr(""))
-    };
+    unsafe {
+        let Some(global) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+            return (None, ustr(""))
+        };
 
-    declare_variable(compiler, &global);
-    if compiler.scope_depth > 0 {
-        return (Some(0), global.get_lexeme())
+        declare_variable(compiler, &global);
+        if compiler.scope_depth > 0 {
+            return (Some(0), global.get_lexeme())
+        }
+
+        let index = make_constant(chunk, Value::Identifier(global.get_lexeme()));
+
+        (Some(index), global.get_lexeme())
     }
-
-    let index = make_constant(chunk, Value::Identifier(global.get_lexeme()));
-
-    (Some(index), global.get_lexeme())
 }
 
 fn declare_variable(compiler : &mut Compiler, name : &Token) {
@@ -248,30 +312,35 @@ fn define_variable(compiler : &mut Compiler, chunk : *mut Chunk, global : u8, li
 fn arg_list(compiler : &mut Compiler, chunk : *mut Chunk, left_paren : &Token) -> u8 {
     let mut count = 0;
     loop {
-        let peek = compiler.tokens.peek();
+        unsafe {
+            let peek = (*compiler.tokens).peek();
 
-        if let Some(token) = peek {
-            if let TokenType::RightParen = token.get_type() {
-                break
+            if let Some(token) = peek {
+                if let TokenType::RightParen = token.get_type() {
+                    break
+                }
             }
-        }
 
-        expression(compiler, chunk);
-        if count == u8::MAX {
-            error_at(left_paren, "Can't have more than 255 arguments");
-        }
-        count += 1;
+            expression(compiler, chunk);
+            if count == u8::MAX {
+                error_at(left_paren, "Can't have more than 255 arguments");
+            }
+            count += 1;
 
-        let Some(_) = eat_token(&mut compiler.tokens, TokenType::Comma) else {
-            break
-        };
+            let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Comma) else {
+                break
+            };
+        }
     }
 
-    if let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen)  {
+    unsafe {
+        if let Some(_) = eat_token(&mut *compiler.tokens, TokenType::RightParen)  {
 
-    } else {
-        error_at(left_paren, "Expect ')' after arguments");
+        } else {
+            error_at(left_paren, "Expect ')' after arguments");
+        }
     }
+
 
     count
 }
@@ -308,235 +377,259 @@ fn synchronize(tokens : &mut Peekable<std::vec::IntoIter<Token>>) {
 }
 
 fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
-    if let Some(redact_token) = compiler.tokens.next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
-        redact_statement(compiler, chunk, &redact_token);
-    } else if let Some(for_token) = eat_token(&mut compiler.tokens, TokenType::For) {
-        for_statement(compiler, chunk, &for_token);
-    } else if let Some(on_token) = compiler.tokens.next_if(|tok| if let TokenType::On = tok.get_type() {true} else {false}) {
-        on_statement(compiler, chunk, &on_token);
-    } else if let Some(return_token) = compiler.tokens.next_if(|tok| if let TokenType::Return = tok.get_type() {true} else {false}) {
-        if let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) {
-            emit_return(chunk);
-        } else {
-            expression(compiler, chunk);
+    unsafe {
+        if let Some(redact_token) = (*compiler.tokens).next_if(|tok| if let TokenType::Redact = tok.get_type() {true} else {false}) {
+            redact_statement(compiler, chunk, &redact_token);
+        } else if let Some(for_token) = eat_token(&mut *compiler.tokens, TokenType::For) {
+            for_statement(compiler, chunk, &for_token);
+        } else if let Some(on_token) = (*compiler.tokens).next_if(|tok| if let TokenType::On = tok.get_type() {true} else {false}) {
+            on_statement(compiler, chunk, &on_token);
+        } else if let Some(return_token) = (*compiler.tokens).next_if(|tok| if let TokenType::Return = tok.get_type() {true} else {false}) {
+            if let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) {
+                emit_return(chunk);
+            } else {
+                expression(compiler, chunk);
 
-            let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) else {
-                error_at(&return_token, "Expect ';' after return value");
-                return
-            };
+                let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) else {
+                    error_at(&return_token, "Expect ';' after return value");
+                    return
+                };
 
-            emit_byte(chunk, Instruction::Ret as u8, return_token.get_line());
+                emit_byte(chunk, Instruction::Ret as u8, return_token.get_line());
+            }
         }
-    }
-    else if let Some(while_token) = compiler.tokens.next_if(|tok| if let TokenType::While = tok.get_type() {true} else {false}) {
-        while_statement(compiler, chunk, &while_token);
-    } else if let Some(left_brace) = compiler.tokens.next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
-        begin_scope(compiler);
-        block(compiler, chunk, &left_brace);
-        end_scope(compiler, chunk, &left_brace);
-    } else {
-        expression_statement(compiler, chunk);
+        else if let Some(while_token) = (*compiler.tokens).next_if(|tok| if let TokenType::While = tok.get_type() {true} else {false}) {
+            while_statement(compiler, chunk, &while_token);
+        } else if let Some(left_brace) = (*compiler.tokens).next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) {
+            begin_scope(compiler);
+            block(compiler, chunk, &left_brace);
+            end_scope(compiler, chunk, &left_brace);
+        } else {
+            expression_statement(compiler, chunk);
+        }
     }
 }
 
 fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Token) {
     begin_scope(compiler);
 
-    let Some(_) = eat_token(&mut compiler.tokens, TokenType::LeftParen) else {
-        error_at(for_token, "Expect '(' after 'for'.");
-        return
-    };
-
-    // Optional Initializer
-    if let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) {
-
-    } else if let Some(var_token) = eat_token(&mut compiler.tokens, TokenType::Var) {
-        var_declaration(compiler, chunk, &var_token);
-    } else {
-        expression_statement(compiler, chunk);
-    }
-
-    let mut loop_start = unsafe {
-        (*chunk).get_code().len()
-    };
-
-    let line_number = for_token.get_line();
-
-    // look for semicolon or condition clause
-    let exit_jump = {
-        match eat_token(&mut compiler.tokens, TokenType::Semicolon) {
-            Some(_) => None, // if semicolon is present, then there is no condition clause
-            None => {
-                // if semicolon was not present, call expression to get condition clause,
-                // search for semicolon and then return the exit_jump offset
-                expression(compiler, chunk);
-                let Some(_) = eat_token(&mut compiler.tokens, TokenType::Semicolon) else {
-                    error_at(for_token, "Expect ';' after loop condition.");
-                    return
-                };
-
-                let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
-                emit_byte(chunk, Instruction::Pop as u8, line_number);
-                Some(exit_jump)
-            }
-        }
-    };
-
-    if let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen) {
-
-    } else {
-        // Skip increment and jump to body
-        let body_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
-
-        // compile increment expression and then remove it from stack since it's not needed
-        let increment_start = unsafe {
-            (*chunk).get_code().len()
-        };
-        expression(compiler, chunk);
-        emit_byte(chunk, Instruction::Pop as u8, line_number);
-
-        let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
-            error_at(for_token, "Expect ')' after for clauses.");
+    unsafe {
+        let Some(_) = eat_token(&mut *compiler.tokens, TokenType::LeftParen) else {
+            error_at(for_token, "Expect '(' after 'for'.");
             return
         };
 
-        // set a loop to get back to the conditional
+        // Optional Initializer
+        if let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) {
+
+        } else if let Some(var_token) = eat_token(&mut *compiler.tokens, TokenType::Var) {
+            var_declaration(compiler, chunk, &var_token);
+        } else {
+            expression_statement(compiler, chunk);
+        }
+
+        let mut loop_start = {
+            (*chunk).get_code().len()
+        };
+
+        let line_number = for_token.get_line();
+
+        // look for semicolon or condition clause
+        let exit_jump = {
+            match eat_token(&mut *compiler.tokens, TokenType::Semicolon) {
+                Some(_) => None, // if semicolon is present, then there is no condition clause
+                None => {
+                    // if semicolon was not present, call expression to get condition clause,
+                    // search for semicolon and then return the exit_jump offset
+                    expression(compiler, chunk);
+                    let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) else {
+                        error_at(for_token, "Expect ';' after loop condition.");
+                        return
+                    };
+
+                    let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+                    emit_byte(chunk, Instruction::Pop as u8, line_number);
+                    Some(exit_jump)
+                }
+            }
+        };
+
+        if let Some(_) = eat_token(&mut *compiler.tokens, TokenType::RightParen) {
+
+        } else {
+            // Skip increment and jump to body
+            let body_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
+
+            // compile increment expression and then remove it from stack since it's not needed
+            let increment_start = {
+                (*chunk).get_code().len()
+            };
+            expression(compiler, chunk);
+            emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+            let Some(_) = eat_token(&mut *compiler.tokens, TokenType::RightParen) else {
+                error_at(for_token, "Expect ')' after for clauses.");
+                return
+            };
+
+            // set a loop to get back to the conditional
+            emit_loop(chunk, loop_start, line_number);
+            loop_start = increment_start;
+            patch_jump(chunk, body_jump); // patch body_jump to skip the increment and get to the body
+        }
+
+        // body
+        statement(compiler, chunk);
         emit_loop(chunk, loop_start, line_number);
-        loop_start = increment_start;
-        patch_jump(chunk, body_jump); // patch body_jump to skip the increment and get to the body
+        if let Some(exit) = exit_jump {
+            patch_jump(chunk, exit);
+            emit_byte(chunk, Instruction::Pop as u8, line_number);
+        }
+
+        end_scope(compiler, chunk, for_token);
     }
 
-    // body
-    statement(compiler, chunk);
-    emit_loop(chunk, loop_start, line_number);
-    if let Some(exit) = exit_jump {
-        patch_jump(chunk, exit);
-        emit_byte(chunk, Instruction::Pop as u8, line_number);
-    }
 
-    end_scope(compiler, chunk, for_token);
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
     expression(compiler, chunk);
 
-    if let Some(semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
-        emit_byte(chunk, Instruction::Pop as u8, semicolon.get_line());
-    } else if let Some(token) = compiler.tokens.peek() {
-        error_at(token, "Expected semicolon after expression statement");
+    unsafe {
+        if let Some(semicolon) = (*compiler.tokens).next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) {
+            emit_byte(chunk, Instruction::Pop as u8, semicolon.get_line());
+        } else if let Some(token) = (*compiler.tokens).peek() {
+            error_at(token, "Expected semicolon after expression statement");
+        }
     }
 }
 
 fn on_statement(compiler : &mut Compiler, chunk : *mut Chunk, on_token : &Token) {
-    let Some(_) = compiler.tokens.next_if(|tok| if let TokenType::LeftParen = tok.get_type() {true} else {false}) else {
-        error_at(on_token, "Expect '(' after 'on'.");
-        return
-    };
+    unsafe {
+        let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::LeftParen = tok.get_type() {true} else {false}) else {
+            error_at(on_token, "Expect '(' after 'on'.");
+            return
+        };
 
-    let line_number = on_token.get_line();
+        let line_number = on_token.get_line();
 
-    expression(compiler, chunk);
+        expression(compiler, chunk);
 
-    let Some(_) = compiler.tokens.next_if(|tok| if let TokenType::RightParen = tok.get_type() {true} else {false}) else {
-        error_at(on_token, "Expect ')' after condition.");
-        return
-    };
+        let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::RightParen = tok.get_type() {true} else {false}) else {
+            error_at(on_token, "Expect ')' after condition.");
+            return
+        };
 
-    // tells the vm where to jump when executing the otherwise branch
-    let then_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+        // tells the vm where to jump when executing the otherwise branch
+        let then_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
 
-    // Pop expression value from stack
-    emit_byte(chunk, Instruction::Pop as u8, line_number);
+        // Pop expression value from stack
+        emit_byte(chunk, Instruction::Pop as u8, line_number);
 
-    // compile then branch
-    statement(compiler, chunk);
-
-    let else_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
-
-    patch_jump(chunk, then_jump);
-
-    // Pop expression value from stack
-    emit_byte(chunk, Instruction::Pop as u8, line_number);
-
-    if let Some(_) = compiler.tokens.next_if(|tok| if let TokenType::Otherwise = tok.get_type() {true} else {false}) {
+        // compile then branch
         statement(compiler, chunk);
-    }
 
-    // tells the VM where to jump after the then branch
-    patch_jump(chunk, else_jump);
+        let else_jump = emit_jump(chunk, Instruction::Jump as u8, line_number);
+
+        patch_jump(chunk, then_jump);
+
+        // Pop expression value from stack
+        emit_byte(chunk, Instruction::Pop as u8, line_number);
+
+        if let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::Otherwise = tok.get_type() {true} else {false}) {
+            statement(compiler, chunk);
+        }
+
+        // tells the VM where to jump after the then branch
+        patch_jump(chunk, else_jump);
+    }
 }
 
 fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
-    while let Some(token) = compiler.tokens.peek() {
-        if let TokenType::RightBrace = token.get_type() {
-            break
+    unsafe {
+        while let Some(token) = (*compiler.tokens).peek() {
+            if let TokenType::RightBrace = token.get_type() {
+                break
+            }
+
+            declaration(compiler, chunk);
         }
 
-        declaration(compiler, chunk);
+        let Some(_right_brace) = (*compiler.tokens).next_if(|tok| if let TokenType::RightBrace = tok.get_type() {true} else {false}) else {
+            error_at(left_brace, "expected '}' after block");
+            return
+        };
     }
-
-    let Some(_right_brace) = compiler.tokens.next_if(|tok| if let TokenType::RightBrace = tok.get_type() {true} else {false}) else {
-        error_at(left_brace, "expected '}' after block");
-        return
-    };
 }
 
 fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, name : Ustr, func_type : FunctionType) {
-    let func_chunk = Box::into_raw(Box::new(Chunk::new()));
+    unsafe {
+        let mut new_compiler = Compiler::with_enclosing_and_tokens(compiler.tokens, compiler as *mut Compiler, name);
+        let new_chunk = new_compiler.chunk;
+        begin_scope(&mut new_compiler);
 
-    // swap pointers
-    let old = compiler.chunk;
-    compiler.chunk = func_chunk;
-
-    begin_scope(compiler);
-
-    let Some(_left_paren) = eat_token(&mut compiler.tokens, TokenType::LeftParen) else {
-        error_at(func_token, "Expect '(' before function name");
-        return
-    };
-
-    // Get function params
-    let mut arity : u8 = 0;
-
-    loop {
-        let (index, _) = parse_variable(compiler, compiler.chunk, func_token);
-        if let None = index {
-            break
-        }
-
-        arity += 1;
-
-        if arity > u8::MAX {
-            error_at(func_token, "Can't have more than 255 parameters");
+        let Some(_left_paren) = eat_token(&mut *compiler.tokens, TokenType::LeftParen) else {
+            error_at(func_token, "Expect '(' before function name");
             return
+        };
+
+        // Get function params
+        let mut arity : u8 = 0;
+
+        loop {
+            let (index, _) = parse_variable(&mut new_compiler, new_chunk, func_token);
+
+            if let None = index {
+                break
+            }
+
+            arity += 1;
+
+            if arity > u8::MAX {
+                error_at(func_token, "Can't have more than 255 parameters");
+                return
+            }
+
+            let constant = index.unwrap();
+            define_variable(&mut new_compiler, new_chunk, constant, func_token.get_line());
+
+            let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Comma) else {
+                break
+            };
         }
 
-        let constant = index.unwrap();
-        define_variable(compiler, compiler.chunk, constant, func_token.get_line());
-
-        let Some(_) = eat_token(&mut compiler.tokens, TokenType::Comma) else {
-            break
+        let Some(_right_paren) = eat_token(&mut *compiler.tokens, TokenType::RightParen) else {
+            error_at(func_token, "Expect ')' after params");
+            return
         };
+
+        let Some(left_brace) = eat_token(&mut *compiler.tokens, TokenType::LeftBrace) else {
+            error_at(func_token, "Expect '{' before function body");
+            return
+        };
+
+        block(&mut new_compiler, new_chunk, &left_brace);
+        end_scope(&mut new_compiler, new_chunk, func_token);
+
+        let func_or_none = new_compiler.end_compiler(arity, name);
+        let fun = func_or_none.unwrap();
+        let line = func_token.get_line();
+
+        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure { func : Rc::clone(&fun), up_vals : vec![null_mut(); MAX_UPS as usize] }), line);
+
+        for i in 0..fun.get_up() as usize {
+            let byte = {
+                if compiler.up_vals[i].is_local == true {
+                    1
+                } else {
+                    0
+                }
+            };
+
+            emit_byte(chunk, byte, line);
+            emit_byte(chunk, compiler.up_vals[i].index, line);
+        }
     }
-
-    let Some(_right_paren) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
-        error_at(func_token, "Expect ')' after params");
-        return
-    };
-
-    let Some(left_brace) = eat_token(&mut compiler.tokens, TokenType::LeftBrace) else {
-        error_at(func_token, "Expect '{' before function body");
-        return
-    };
-
-    block(compiler, compiler.chunk, &left_brace);
-    end_scope(compiler, chunk, func_token);
-
-    let func_or_none = compiler.end_compiler(arity, name);
-    emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, Value::Function(func_or_none.unwrap())), func_token.get_line());
-
-    // swap back pointers
-    compiler.chunk = old;
 }
 
 fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
@@ -572,10 +665,12 @@ fn end_scope(compiler : &mut Compiler, chunk : *mut Chunk, block_token : &Token)
 fn redact_statement(compiler : &mut Compiler, chunk : *mut Chunk, redact_token : &Token) {
     expression(compiler, chunk);
 
-    let Some(_semicolon) = compiler.tokens.next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
-        error_at(redact_token, "expected ';' after value");
-        return
-    };
+    unsafe {
+        let Some(_semicolon) = (*compiler.tokens).next_if(|tok| if let TokenType::Semicolon = tok.get_type() {true} else {false}) else {
+            error_at(redact_token, "expected ';' after value");
+            return
+        };
+    }
 
     emit_byte(chunk, Instruction::Redact as u8, redact_token.get_line());
 }
@@ -585,28 +680,30 @@ fn while_statement(compiler : &mut Compiler, chunk : *mut Chunk, while_token : &
         (*chunk).get_code().len()
     };
 
-    let Some(_) = eat_token(&mut compiler.tokens, TokenType::LeftParen) else {
-        error_at(while_token, "Expect '(' after 'while'.");
-        return
-    };
+    unsafe {
+        let Some(_) = eat_token(&mut *compiler.tokens, TokenType::LeftParen) else {
+            error_at(while_token, "Expect '(' after 'while'.");
+            return
+        };
 
-    // condition
-    expression(compiler, chunk);
+        // condition
+        expression(compiler, chunk);
 
-    let Some(_) = eat_token(&mut compiler.tokens, TokenType::RightParen) else {
-        error_at(while_token, "Expect ')' after condition.");
-        return
-    };
+        let Some(_) = eat_token(&mut *compiler.tokens, TokenType::RightParen) else {
+            error_at(while_token, "Expect ')' after condition.");
+            return
+        };
 
-    let line_number = while_token.get_line();
-    let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
+        let line_number = while_token.get_line();
+        let exit_jump = emit_jump(chunk, Instruction::JumpFalse as u8, line_number);
 
-    emit_byte(chunk, Instruction::Pop as u8, line_number); // remove value of expression
-    statement(compiler, chunk);
-    emit_loop(chunk, loop_start, line_number);
+        emit_byte(chunk, Instruction::Pop as u8, line_number); // remove value of expression
+        statement(compiler, chunk);
+        emit_loop(chunk, loop_start, line_number);
 
-    patch_jump(chunk, exit_jump);
-    emit_byte(chunk, Instruction::Pop as u8, line_number);
+        patch_jump(chunk, exit_jump);
+        emit_byte(chunk, Instruction::Pop as u8, line_number);
+    }
 }
 
 fn eat_token(tokens : &mut Peekable<IntoIter<Token>>, t : TokenType) -> Option<Token> {
@@ -627,8 +724,10 @@ fn unary(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_a
 fn grouping(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
     expression(compiler, chunk);
 
-    if let None = compiler.tokens.next_if(|token| if let TokenType::RightParen = token.get_type() {true} else {false}) {
-        error_at(&token, "Expected closing ')'");
+    unsafe {
+        if let None = (*compiler.tokens).next_if(|token| if let TokenType::RightParen = token.get_type() {true} else {false}) {
+            error_at(&token, "Expected closing ')'");
+        }
     }
 }
 
@@ -675,46 +774,48 @@ fn literal(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_a
 /// Used to call function pointers for prefix and infix functions.
 fn parse_precedence(compiler : &mut Compiler, chunk : *mut Chunk, precedence : Precedence) {
     // most likely begins by popping from tokens and receiving an element such as '(' or 'number'
-    let Some(mut item) = compiler.tokens.next() else {
-        return
-    };
+    unsafe {
+        let Some(mut item) = (*compiler.tokens).next() else {
+            return
+        };
 
-    if let TokenType::Error = item.get_type() {
-        error_at(&item, "Something went wrong");
-    }
+        if let TokenType::Error = item.get_type() {
+            error_at(&item, "Something went wrong");
+        }
 
-    let prefix_rule = get_rule(item.get_type()).0;
+        let prefix_rule = get_rule(item.get_type()).0;
 
-    if let None = prefix_rule {
-        error_at(&item, "Expected expression");
-        return
-    }
+        if let None = prefix_rule {
+            error_at(&item, "Expected expression");
+            return
+        }
 
-    let prefix_func = prefix_rule.unwrap();
+        let prefix_func = prefix_rule.unwrap();
 
-    let can_assign = precedence <= Precedence::Assignment;
+        let can_assign = precedence <= Precedence::Assignment;
 
-    prefix_func(compiler, chunk, &mut item, can_assign);
+        prefix_func(compiler, chunk, &mut item, can_assign);
 
-    while let Some(item) = compiler.tokens.peek() {
-        // DEBUGGING!
-        // let new_rule = get_rule(token.get_type()).2;
-        // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
+        while let Some(item) = (*compiler.tokens).peek() {
+            // DEBUGGING!
+            // let new_rule = get_rule(token.get_type()).2;
+            // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
 
-        if precedence as u8 <= (get_rule(item.get_type()).2 as u8) {
-            let mut token = compiler.tokens.next().unwrap();
+            if precedence as u8 <= (get_rule(item.get_type()).2 as u8) {
+                let mut token = (*compiler.tokens).next().unwrap();
 
-            if let Some(infix_func) = get_rule(token.get_type()).1 {
-                // DEBUGGING!
-                // println!("For token {:?} with precedence {:?} got infix_func {:?}", token, precedence, infix_func);
-                infix_func(compiler, chunk, &mut token, can_assign);
+                if let Some(infix_func) = get_rule(token.get_type()).1 {
+                    // DEBUGGING!
+                    // println!("For token {:?} with precedence {:?} got infix_func {:?}", token, precedence, infix_func);
+                    infix_func(compiler, chunk, &mut token, can_assign);
 
-                if let TokenType::Equal = token.get_type() && can_assign {
-                    error_at(&token, "Invalid assignment target");
+                    if let TokenType::Equal = token.get_type() && can_assign {
+                        error_at(&token, "Invalid assignment target");
+                    }
                 }
+            } else {
+                break
             }
-        } else {
-            break
         }
     }
 }
@@ -754,20 +855,28 @@ fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, c
         match resolve_local(compiler, name) {
             Some(index) => (Instruction::GetLocal, Instruction::SetLocal, index),
             None => {
-                (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
+                if let Some(i) = resolve_up(compiler, name) {
+                    (Instruction::GetUp, Instruction::SetUp, i)
+                } else {
+                    (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
+                }
             }
         }
     };
 
     let line_number = name.get_line();
-    if let Some(_equal_token) = compiler.tokens.next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) && can_assign {
-        expression(compiler, chunk);
-        emit_bytes(chunk, set_instr as u8, index, line_number);
-    } else {
-        emit_bytes(chunk, get_instr as u8, index, line_number);
+
+    unsafe {
+        if let Some(_equal_token) = (*compiler.tokens).next_if(|tok| if let TokenType::Equal = tok.get_type() {true} else {false}) && can_assign {
+            expression(compiler, chunk);
+            emit_bytes(chunk, set_instr as u8, index, line_number);
+        } else {
+            emit_bytes(chunk, get_instr as u8, index, line_number);
+        }
     }
 }
 
+/// Returns index of local value.
 fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
     for (index, local) in compiler.locals.iter().enumerate().rev() {
         if name.get_lexeme() == local.name {
@@ -780,6 +889,52 @@ fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
     }
 
     None
+}
+
+fn add_up(compiler : &mut Compiler, index : u8, is_local : bool) -> u8 {
+    let up_count = compiler.func_up_count as usize;
+
+    for i in 0..up_count {
+        let val = compiler.up_vals[i];
+
+        if val.index == index && val.is_local == is_local {
+            return i as u8
+        }
+    }
+
+    if up_count as u8 == MAX_UPS {
+        eprintln!("Too many closure variables in function");
+        return 0;
+    }
+
+    compiler.up_vals[up_count].is_local = is_local;
+    compiler.up_vals[up_count].index = index;
+
+    compiler.func_up_count += 1;
+    up_count as u8
+}
+
+fn resolve_up(compiler : &mut Compiler, name : &Token) -> Option<u8> {
+    if compiler.enclosing.is_null() {
+        return None
+    }
+
+    unsafe {
+        let local_or_none = resolve_local(&mut *compiler.enclosing, name);
+
+        if let None = local_or_none {
+            let up_or_none = resolve_up(&mut *compiler.enclosing, name);
+
+            let Some(up) = up_or_none else {
+                return None;
+            };
+
+            return Some(add_up(compiler, up, false));
+        }
+
+        let local = local_or_none.unwrap();
+        Some(add_up(compiler, local, true))
+    }
 }
 
 fn number(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
@@ -865,6 +1020,9 @@ fn patch_jump(chunk : *mut Chunk, offset : usize) {
 
 fn make_constant(chunk : *mut Chunk, value : Value) -> u8 {
     unsafe {
+        if chunk.is_null() {
+            eprintln!("Chunk is null");
+        }
         let index = (*chunk).add_constant(value);
 
         if index as u8 > u8::MAX {

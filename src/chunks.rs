@@ -1,6 +1,7 @@
-use std::{fmt, rc::Rc};
+use std::{fmt, ptr, rc::Rc};
 use ustr::Ustr;
 use crate::object::{ObjFunction, NativeFn};
+use crate::vm::ObjUp;
 
 pub const DEFAULT_CAPACITY : usize = 8;
 
@@ -32,6 +33,9 @@ pub enum Instruction {
     Jump = 0x16,
     Loop = 0x17,
     Call = 0x18,
+    Closure = 0x19,
+    GetUp = 0x1a,
+    SetUp = 0x1b,
 }
 
 #[derive(Clone, Debug)]
@@ -42,7 +46,11 @@ pub enum Value {
     String(Ustr),
     Identifier(Ustr),
     Function(Rc<ObjFunction>),
-    NativeFunction(Rc<dyn NativeFn>)
+    NativeFunction(Rc<dyn NativeFn>),
+    Closure {
+        func : Rc<ObjFunction>,
+        up_vals : Vec<*mut ObjUp>
+    }
 }
 
 impl fmt::Display for Value {
@@ -55,7 +63,8 @@ impl fmt::Display for Value {
             Value::String(s) => write!(f, "{}", s),
             Value::Identifier(u) => write!(f, "{}", u),
             Value::Function(func) => write!(f, "{}", func.get_name()),
-            Value::NativeFunction(_) => write!(f, "<native fn>")
+            Value::NativeFunction(_) => write!(f, "<native fn>"),
+            Value::Closure { func : _, up_vals : _ } => write!(f, "<Closure>")
         }
     }
 }
@@ -64,7 +73,7 @@ impl fmt::Display for Value {
 pub struct Chunk {
     code : Vec<u8>,
     values : Vec<Value>,
-    lines : Vec<usize>
+    lines : Vec<usize>,
 }
 
 impl Chunk {
@@ -72,7 +81,7 @@ impl Chunk {
         Chunk {
             code : Vec::with_capacity(DEFAULT_CAPACITY),
             values : Vec::with_capacity(DEFAULT_CAPACITY),
-            lines : Vec::with_capacity(DEFAULT_CAPACITY)
+            lines : Vec::with_capacity(DEFAULT_CAPACITY),
         }
     }
 

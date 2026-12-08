@@ -1,5 +1,9 @@
+func yeah() {
+    redact "YEAH";
+}
+
 on (5 > 2 and truth) {
-    redact "YEAH BABY";
+    yeah();
 }
 
 redact "Aw man :(";

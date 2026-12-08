@@ -5,6 +5,7 @@ use crate::chunks::{Chunk, Value};
 #[derive(Debug, Clone)]
 pub struct ObjFunction {
     arity : u8,
+    up_count : u8,
     chunk : Chunk,
     name : Ustr
 }
@@ -14,6 +15,7 @@ impl ObjFunction {
     pub fn new(arity : u8, name : Ustr) -> Self {
         Self {
             arity,
+            up_count : 0,
             chunk : Chunk::new(),
             name
         }
@@ -22,6 +24,7 @@ impl ObjFunction {
     pub fn with_chunk(arity : u8, name : Ustr, chunk : Chunk) -> Self  {
         Self {
             arity,
+            up_count : 0,
             chunk,
             name
         }
@@ -61,6 +64,18 @@ impl ObjFunction {
 
     pub fn get_chunk_mut(&mut self) -> &mut Chunk {
         &mut self.chunk
+    }
+
+    pub fn set_up_values(&mut self, up : u8) {
+        self.up_count = up;
+    }
+
+    pub fn add_up(&mut self) {
+        self.up_count += 1;
+    }
+
+    pub fn get_up(&self) -> u8 {
+        self.up_count
     }
 }
 
