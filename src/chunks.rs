@@ -49,7 +49,7 @@ pub enum Value {
     NativeFunction(Rc<dyn NativeFn>),
     Closure {
         func : Rc<ObjFunction>,
-        up_vals : Vec<*mut ObjUp>
+        up_vals : Rc<Vec<*mut ObjUp>>
     }
 }
 
@@ -64,7 +64,7 @@ impl fmt::Display for Value {
             Value::Identifier(u) => write!(f, "{}", u),
             Value::Function(func) => write!(f, "{}", func.get_name()),
             Value::NativeFunction(_) => write!(f, "<native fn>"),
-            Value::Closure { func : _, up_vals : _ } => write!(f, "<Closure>")
+            Value::Closure { func : _, up_vals : _} => write!(f, "<Closure>")
         }
     }
 }

@@ -12,7 +12,7 @@ use std::mem::{discriminant};
 use std::rc::Rc;
 
 static HAS_ERROR : AtomicBool = AtomicBool::new(false);
-const MAX_UPS : u8 = 10;
+pub const MAX_UPS : u8 = 10;
 
 type Rule = (Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Option<fn(&mut Compiler, *mut Chunk, &Token, bool)>, Precedence);
 
@@ -78,7 +78,7 @@ pub struct Compiler {
 }
 
 #[derive(Copy, Clone)]
-struct UpVal {
+pub struct UpVal {
     index : u8,
     is_local : bool,
 }
@@ -165,8 +165,6 @@ impl Compiler {
     }
 
     pub fn compile(&mut self) -> Option<Rc<ObjFunction>> {
-        // let chunk = Box::into_raw(Box::new(Chunk::new()));
-
         loop {
             unsafe {
                 if let None = (*self.tokens).peek() {
@@ -341,7 +339,6 @@ fn arg_list(compiler : &mut Compiler, chunk : *mut Chunk, left_paren : &Token) -
         }
     }
 
-
     count
 }
 
@@ -488,8 +485,6 @@ fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Toke
 
         end_scope(compiler, chunk, for_token);
     }
-
-
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
@@ -615,7 +610,7 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
         let fun = func_or_none.unwrap();
         let line = func_token.get_line();
 
-        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure { func : Rc::clone(&fun), up_vals : vec![null_mut(); MAX_UPS as usize] }), line);
+        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure { func : Rc::clone(&fun), up_vals : Rc::new(vec![ptr::null_mut(); MAX_UPS as usize]) }), line);
 
         for i in 0..fun.get_up() as usize {
             let byte = {
@@ -860,6 +855,7 @@ fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, c
                 } else {
                     (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
                 }
+                // (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
             }
         }
     };

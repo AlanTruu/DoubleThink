@@ -3,7 +3,7 @@ use std::mem::discriminant;
 use std::rc::Rc;
 use ustr::{Ustr, UstrMap, ustr};
 use crate::chunks::{Value};
-use crate::compiler::Compiler;
+use crate::compiler::{Compiler, MAX_UPS};
 use crate::debug::disassemble_instruction;
 use crate::object::{NativeFn, ObjFunction};
 use crate::vm::InterpretResult::RuntimeError;
@@ -41,14 +41,6 @@ impl CallFrame {
     }
 }
 
-// impl<'a> Drop for CallFrame<'a> {
-//     fn drop(&mut self) {
-//         unsafe {
-//             drop(Box::from_raw(self.function));
-//         }
-//     }
-// }
-
 impl VM {
     pub fn new() -> Self {
         let mut globals = UstrMap::default();
@@ -76,10 +68,6 @@ impl VM {
         }
     }
 
-    pub fn clean_memory(&mut self) {
-
-    }
-
     /// Creates an empty chunk and passes it to the compiler,
     /// executes resulting bytecode.
     pub fn interpret(&mut self,  source : &str) -> InterpretResult {
@@ -88,20 +76,15 @@ impl VM {
         let func = compiler.compile();
 
         if let None = func {
-            self.clean_memory();
             return InterpretResult::CompileError
         }
 
         // Get main function, set up stack and callframe
         let func_rc = func.unwrap();
-        self.stack.push(Value::Closure { func: Rc::clone(&func_rc), up_vals : Vec::new() });
+        self.stack.push(Value::Closure { func: Rc::clone(&func_rc), up_vals : Rc::new(vec![ptr::null_mut(); MAX_UPS as usize]) });
         self.frames.push(CallFrame::new(func_rc, self.stack.as_mut_ptr()));
-        // call(copy, 0, &mut self.stack);
 
         let result = self.run();
-
-        // Drop chunk and reset pointers
-        self.clean_memory();
 
         result
     }
@@ -154,7 +137,6 @@ impl VM {
                 0x00 => {
                     let result = self.stack.pop().unwrap();
                     let call_frame = self.frames.pop().unwrap();
-
 
                     if self.frames.is_empty() {
                         self.stack.pop();
@@ -420,7 +402,7 @@ impl VM {
                     let func = self.stack.iter().nth_back(arg_count as usize).unwrap().clone();
 
                     match func {
-                        Value::Closure { func, up_vals : _ } => {
+                        Value::Closure { func, up_vals } => {
                             call_value(func, arg_count, &mut self.stack, &mut self.frames);
                             frame = self.frames.as_mut_ptr();
 
@@ -454,15 +436,15 @@ impl VM {
                         Value::Closure { func, up_vals } => {
                             let up_count = func.get_up();
                             let mut closure = Value::Closure { func: Rc::clone(&func), up_vals };
-                            
-                            for i in 0..up_count {
-                                let (is_local, _) = read_byte(frame);
-                                let (index, _) = read_byte(frame);
 
-                                if is_local.unwrap() == 1 {
-                                    
-                                }
-                            }
+//                             for i in 0..up_count {
+//                                 let (is_local, _) = read_byte(frame);
+//                                 let (index, _) = read_byte(frame);
+//
+//                                 if is_local.unwrap() == 1 {
+//
+//                                 }
+//                             }
 
 
                             self.stack.push(closure);
