@@ -1,7 +1,7 @@
-use std::{fmt, ptr, rc::Rc};
+use std::{fmt, rc::Rc, cell::RefCell};
 use ustr::Ustr;
 use crate::object::{ClosureObj, NativeFn, ObjFunction};
-use crate::vm::ObjUp;
+
 
 pub const DEFAULT_CAPACITY : usize = 8;
 
@@ -36,6 +36,7 @@ pub enum Instruction {
     Closure = 0x19,
     GetUp = 0x1a,
     SetUp = 0x1b,
+    CloseUp = 0x1c
 }
 
 #[derive(Clone, Debug)]
@@ -61,7 +62,7 @@ impl fmt::Display for Value {
             Value::Identifier(u) => write!(f, "{}", u),
             Value::Function(func) => write!(f, "{}", func.get_name()),
             Value::NativeFunction(_) => write!(f, "<native fn>"),
-            Value::Closure(closure) => write!(f, "<Closure>")
+            Value::Closure(closure) => write!(f, "<Closure {}>", closure.get_name())
         }
     }
 }

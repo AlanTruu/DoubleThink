@@ -4,6 +4,7 @@ use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
 use ustr::{Ustr, ustr};
 use std::iter::Peekable;
+use std::ops::Index;
 use std::ptr::{self, null_mut};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -77,7 +78,7 @@ pub struct Compiler {
     pub up_vals : [UpVal ; MAX_UPS as usize],
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct UpVal {
     index : u8,
     is_local : bool,
@@ -104,14 +105,16 @@ impl Default for UpVal {
 #[derive(Debug)]
 pub struct Local {
     name : Ustr,
-    depth : Option<usize>
+    depth : Option<usize>,
+    is_captured : bool
 }
 
 impl Local {
     fn new(name : Ustr, depth : Option<usize>) -> Self {
         Self {
             name,
-            depth
+            depth,
+            is_captured : false
         }
     }
 }
@@ -126,7 +129,6 @@ impl Compiler {
             chunk : Box::into_raw(Box::new(Chunk::new())),
             function : None,
             function_type : FunctionType::Function,
-            // locals : Vec::with_capacity(u8::MAX as usize + 1),
             locals,
             scope_depth : 0,
             enclosing : null_mut(),
@@ -144,7 +146,6 @@ impl Compiler {
             chunk : Box::into_raw(Box::new(Chunk::new())),
             function : None,
             function_type : FunctionType::Function,
-            // locals : Vec::with_capacity(u8::MAX as usize + 1),
             locals,
             scope_depth : 0,
             enclosing,
@@ -179,18 +180,18 @@ impl Compiler {
             return None
         }
 
-        self.end_compiler(0, "".into())
+        self.end_compiler(0, "".into()).0
     }
 
     /// Generate Function from current chunk.
-    fn end_compiler(&mut self, arity : u8, name : Ustr) -> Option<Rc<ObjFunction>> {
+    fn end_compiler(&mut self, arity : u8, name : Ustr) -> (Option<Rc<ObjFunction>>, Option<[UpVal; 10]>) {
         emit_return(self.chunk);
         unsafe {
             // disassemble_chunk(&*chunk, "DEBUG CHUNK");
 
             if self.chunk.is_null() {
                 eprintln!("Chunk is null");
-                return None
+                return (None, None)
             }
 
             // eat chunk object and set pointer to null, also set enclosing to null
@@ -202,7 +203,7 @@ impl Compiler {
             let mut obj_func = ObjFunction::with_chunk(arity, name, *chunk);
             obj_func.set_up_values(self.func_up_count);
             self.function = Some(Rc::new(obj_func));
-            self.function.clone()
+            (self.function.clone(), Some(self.up_vals))
         }
     }
 }
@@ -606,15 +607,17 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
         block(&mut new_compiler, new_chunk, &left_brace);
         end_scope(&mut new_compiler, new_chunk, func_token);
 
-        let func_or_none = new_compiler.end_compiler(arity, name);
+        let (func_or_none, ups_or_none) = new_compiler.end_compiler(arity, name);
         let fun = func_or_none.unwrap();
         let line = func_token.get_line();
 
-        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure(Rc::new(fun.to_closure()))), line);
+        let closure = Rc::new(fun.to_closure());
+        emit_bytes(chunk, Instruction::Closure as u8, make_constant(chunk, Value::Closure(Rc::clone(&closure))), line);
 
-        for i in 0..fun.get_up() as usize {
+        let ups = ups_or_none.unwrap();
+        for i in 0..closure.get_up() as usize {
             let byte = {
-                if compiler.up_vals[i].is_local == true {
+                if ups[i].is_local == true {
                     1
                 } else {
                     0
@@ -649,10 +652,15 @@ fn begin_scope(compiler : &mut Compiler) {
 
 fn end_scope(compiler : &mut Compiler, chunk : *mut Chunk, block_token : &Token) {
     compiler.scope_depth -= 1;
+    let line = block_token.get_line();
 
     // remove all locals in the popped scope and emit Pop instruction
     compiler.locals.retain(|local| if let Some(local_depth) = local.depth && local_depth  <= compiler.scope_depth {true} else {
-        emit_byte(chunk, Instruction::Pop as u8, block_token.get_line());
+        if local.is_captured {
+            emit_byte(chunk, Instruction::CloseUp as u8, line);
+        } else {
+            emit_byte(chunk, Instruction::Pop as u8, line);
+        }
         false
     });
 }
@@ -880,6 +888,8 @@ fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
                 error_at(name, "Can't read local variable in its own initializer");
                 return None
             }
+
+            // println!("Found {} at index {} in locals {:?}", name.get_lexeme(), index, compiler.locals);
             return Some(index as u8)
         }
     }
@@ -888,6 +898,8 @@ fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
 }
 
 fn add_up(compiler : &mut Compiler, index : u8, is_local : bool) -> u8 {
+    // println!("Attempting to add up with index {}", index);
+
     let up_count = compiler.func_up_count as usize;
 
     for i in 0..up_count {
@@ -905,6 +917,8 @@ fn add_up(compiler : &mut Compiler, index : u8, is_local : bool) -> u8 {
 
     compiler.up_vals[up_count].is_local = is_local;
     compiler.up_vals[up_count].index = index;
+
+    // println!("Up vals at count {} {:?}", up_count, compiler.up_vals[up_count]);
 
     compiler.func_up_count += 1;
     up_count as u8
@@ -929,6 +943,8 @@ fn resolve_up(compiler : &mut Compiler, name : &Token) -> Option<u8> {
         }
 
         let local = local_or_none.unwrap();
+        // println!("Else local");
+        (&mut *compiler.enclosing).locals.get_mut(local as usize).unwrap().is_captured = true;
         Some(add_up(compiler, local, true))
     }
 }

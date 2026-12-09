@@ -81,6 +81,7 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         }
         0x1a => byte_instruction("OP_GETUP", offset, chunk),
         0x1b => byte_instruction("OP_SETUP", offset, chunk),
+        0x1c => simple_instruction("OP_CLOSEUP", offset),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;

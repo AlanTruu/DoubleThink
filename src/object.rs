@@ -2,7 +2,7 @@ use ustr::Ustr;
 use std::fmt::Debug;
 use std::ptr::null_mut;
 use std::rc::Rc;
-use crate::compiler::MAX_UPS;
+use crate::compiler::{MAX_UPS, UpVal};
 use crate::vm::ObjUp;
 use crate::chunks::{Chunk, Value};
 
@@ -20,7 +20,8 @@ pub struct ClosureObj {
     up_count : u8,
     chunk : Chunk,
     name : Ustr,
-    up_vals : Vec<*mut ObjUp>
+    up_vals : *mut *mut ObjUp,
+    up_vector : Vec<*mut ObjUp>,
 }
 
 
@@ -36,7 +37,15 @@ impl ObjFunction {
     }
 
     pub fn to_closure(&self) -> ClosureObj {
-        ClosureObj { arity: self.arity, up_count: self.up_count, chunk: self.chunk.clone(), name: self.name, up_vals: vec![null_mut() ; MAX_UPS as usize] }
+        let mut vector = vec![null_mut(); MAX_UPS as usize];
+        ClosureObj {
+            arity : self.arity,
+            up_count : self.up_count,
+            chunk : self.chunk.clone(),
+            name : self.name,
+            up_vals : vector.as_mut_ptr(),
+            up_vector : vector
+        }
     }
 
     pub fn with_chunk(arity : u8, name : Ustr, chunk : Chunk) -> Self  {
@@ -95,6 +104,8 @@ impl ObjFunction {
     pub fn get_up(&self) -> u8 {
         self.up_count
     }
+
+
 }
 
 pub trait NativeFn : Debug {
@@ -149,5 +160,9 @@ impl ClosureObj {
 
     pub fn get_up(&self) -> u8 {
         self.up_count
+    }
+
+    pub fn get_ups(&self) -> *mut *mut ObjUp {
+        self.up_vals
     }
 }

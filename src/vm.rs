@@ -1,4 +1,5 @@
-use std::ptr;
+use std::ptr::null_mut;
+use std::{mem, ptr};
 use std::mem::discriminant;
 use std::rc::Rc;
 use ustr::{Ustr, UstrMap, ustr};
@@ -28,6 +29,18 @@ pub struct CallFrame {
 #[derive(Debug, Clone, Copy)]
 pub struct ObjUp {
     val : *mut Value
+}
+
+impl ObjUp {
+    pub fn new_up(slot : *mut Value) -> Self {
+        Self {
+            val : slot
+        }
+    }
+
+    pub fn get_val(&self) -> *mut Value {
+        self.val
+    }
 }
 
 impl CallFrame {
@@ -436,24 +449,51 @@ impl VM {
 
                     match func {
                         Value::Closure(closure) => {
+
                             let up_count = closure.get_up();
-                            let mut closure = Value::Closure(closure);
+                            let closure_val = Value::Closure(Rc::clone(&closure));
 
-                            for i in 0..up_count {
-                                let (is_local, _) = read_byte(frame);
-                                let (index, _) = read_byte(frame);
+                            for i in 0..up_count as usize {
+                                let (is_local_or_none, _) = read_byte(frame);
+                                let (index_or_none, _) = read_byte(frame);
+                                let is_local = is_local_or_none.unwrap();
 
-                                if is_local.unwrap() == 1 {
+                                unsafe {
+                                    let index = index_or_none.unwrap();
 
+                                    if is_local == 1 {
+                                        *(closure.get_ups().add(i)) = capture_up((*frame).slots.add(index as usize + 1));
+                                    } else {
+                                        *(closure.get_ups().add(i)) = *((*frame).function.get_ups().add(index as usize));
+                                    }
                                 }
                             }
 
-
-                            self.stack.push(closure);
+                            self.stack.push(closure_val);
                         },
                         _ => panic!("Expected function")
                     };
+                }
+                // Get up
+                0x1a => {
+                    let (slot_or_none, _) = read_byte(frame);
 
+                    let slot = slot_or_none.unwrap() as usize;
+
+                    unsafe {
+                        let location = (**((*frame).function.get_ups().add(slot))).get_val();
+                        let clone = (*location).clone();
+                        self.stack.push(clone);
+                    }
+                }
+                // Set up
+                0x1b => {
+                    let (slot_or_none, _) = read_byte(frame);
+                    let slot = slot_or_none.unwrap();
+
+                    unsafe {
+                        (**(*frame).function.get_ups().add(slot as usize)).val = self.stack.last_mut().unwrap() as *mut Value;
+                    }
 
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
@@ -479,6 +519,12 @@ fn call_value(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value], frame
     }
 
     frames.push(call(func.clone(), arg_count, stack));
+}
+
+fn capture_up(local : *mut Value) -> *mut ObjUp {
+    let created_up = ObjUp::new_up(local);
+
+    Box::into_raw(Box::new(created_up))
 }
 
 fn call(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value]) -> CallFrame {

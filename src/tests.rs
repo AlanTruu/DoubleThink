@@ -38,18 +38,15 @@ fn test_vm() {
 
 #[test]
 fn closure() {
-    let test_line = "var x = \"this\";
-    func outer() {
-        var x = \"that\";
-
-        func inner() {
-            redact x;
-        }
-
-        inner();
+    let test_line = "func outer() {
+      var x = \"outside\";
+      func inner() {
+        redact x;
+      }
+      inner();
     }
-
-    outer();";
+    outer();
+";
 
     let mut vm = VM::new();
 
