@@ -39,11 +39,13 @@ fn test_vm() {
 #[test]
 fn closure() {
     let test_line = "func outer() {
-      var x = \"outside\";
+      var x = \"six\";
       func inner() {
-        redact x;
+        x = x + \"seven\";
       }
       inner();
+
+      redact x;
     }
     outer();
 ";

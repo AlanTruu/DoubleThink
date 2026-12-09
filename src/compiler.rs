@@ -656,11 +656,7 @@ fn end_scope(compiler : &mut Compiler, chunk : *mut Chunk, block_token : &Token)
 
     // remove all locals in the popped scope and emit Pop instruction
     compiler.locals.retain(|local| if let Some(local_depth) = local.depth && local_depth  <= compiler.scope_depth {true} else {
-        if local.is_captured {
-            emit_byte(chunk, Instruction::CloseUp as u8, line);
-        } else {
-            emit_byte(chunk, Instruction::Pop as u8, line);
-        }
+        emit_byte(chunk, Instruction::Pop as u8, line);
         false
     });
 }

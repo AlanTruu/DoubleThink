@@ -1,0 +1,13 @@
+func outer() {
+  var x = "six";
+  func inner() {
+    x = x + "seven";
+
+  }
+
+  redact x;
+  inner();
+  redact x;
+}
+
+outer();

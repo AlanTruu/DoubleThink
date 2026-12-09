@@ -17,7 +17,8 @@ const STACK_MAX : usize = 256 * FRAMES_MAX;
 pub struct VM {
     stack : Vec<Value>, /* Stack of values */
     globals : UstrMap<Value>,
-    frames : Vec<CallFrame>
+    frames : Vec<CallFrame>,
+    open_up_vals : *mut ObjUp
 }
 
 pub struct CallFrame {
@@ -26,20 +27,28 @@ pub struct CallFrame {
     slots : *mut Value
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ObjUp {
-    val : *mut Value
+    val : *mut Value,
+    next : *mut ObjUp,
+    closed : Option<Box<Value>>
 }
 
 impl ObjUp {
     pub fn new_up(slot : *mut Value) -> Self {
         Self {
-            val : slot
+            val : slot,
+            next : null_mut(),
+            closed : None
         }
     }
 
     pub fn get_val(&self) -> *mut Value {
         self.val
+    }
+
+    pub fn set_next(&mut self, next : *mut ObjUp) {
+        self.next = next;
     }
 }
 
@@ -62,7 +71,8 @@ impl VM {
         Self {
             stack : Vec::with_capacity(STACK_MAX),
             globals : globals,
-            frames : Vec::with_capacity(FRAMES_MAX)
+            frames : Vec::with_capacity(FRAMES_MAX),
+            open_up_vals : null_mut()
         }
     }
 
@@ -151,6 +161,8 @@ impl VM {
                 0x00 => {
                     let result = self.stack.pop().unwrap();
                     let call_frame = self.frames.pop().unwrap();
+
+                    close_up_vals(self, call_frame.slots);
 
                     if self.frames.is_empty() {
                         self.stack.pop();
@@ -462,7 +474,7 @@ impl VM {
                                     let index = index_or_none.unwrap();
 
                                     if is_local == 1 {
-                                        *(closure.get_ups().add(i)) = capture_up((*frame).slots.add(index as usize + 1));
+                                        *(closure.get_ups().add(i)) = capture_up(self, (*frame).slots.add(index as usize + 1));
                                     } else {
                                         *(closure.get_ups().add(i)) = *((*frame).function.get_ups().add(index as usize));
                                     }
@@ -494,12 +506,38 @@ impl VM {
                     unsafe {
                         (**(*frame).function.get_ups().add(slot as usize)).val = self.stack.last_mut().unwrap() as *mut Value;
                     }
+                    let last = self.stack.last_mut().unwrap() as *mut Value;
+                    close_up_vals(self, last);
+                }
+                // Close up value
+                0x1c => {
+                    let last = self.stack.last_mut().unwrap() as *mut Value;
+                    close_up_vals(self, last);
+                    self.stack.pop();
 
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }
         InterpretResult::Ok
+    }
+}
+
+fn close_up_vals(vm: &mut VM, last : *mut Value) {
+    unsafe {
+        while !vm.open_up_vals.is_null() && (*vm.open_up_vals).val >= last {
+            // println!("Closing up");
+
+            let up_val = vm.open_up_vals;
+
+            let mut closed = Box::from_raw((*up_val).val);
+            // println!("Value to be closed: {}", closed);
+            (*up_val).val = closed.as_mut();
+            (*up_val).closed = Some(closed);
+
+            vm.open_up_vals = (*up_val).next;
+            // println!("Checkpoint");
+        }
     }
 }
 
@@ -521,10 +559,38 @@ fn call_value(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value], frame
     frames.push(call(func.clone(), arg_count, stack));
 }
 
-fn capture_up(local : *mut Value) -> *mut ObjUp {
+fn capture_up(vm : &mut VM, local : *mut Value) -> *mut ObjUp {
+    let mut previous : *mut ObjUp = null_mut();
+
+    let mut up_val = vm.open_up_vals;
+
+    unsafe {
+        while !up_val.is_null() && (*up_val).val > local {
+            previous = up_val;
+            up_val = (*up_val).next;
+        }
+
+        if !up_val.is_null() && (*up_val).val == local {
+            // println!("Found an upval");
+            return up_val
+        }
+    }
+
     let created_up = ObjUp::new_up(local);
 
-    Box::into_raw(Box::new(created_up))
+    let created = Box::into_raw(Box::new(created_up));
+
+    unsafe {
+        (*created).next = up_val;
+
+        if previous.is_null() {
+            vm.open_up_vals = created;
+        } else {
+            (*previous).next = created;
+        }
+    }
+
+    created
 }
 
 fn call(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value]) -> CallFrame {
