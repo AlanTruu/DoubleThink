@@ -548,6 +548,7 @@ impl VM {
                         let val_or_none = instance.borrow().get_property(id).cloned();
 
                         if let Some(val) = val_or_none {
+                            self.stack.pop();
                             self.stack.push(val);
                         } else {
                             return InterpretResult::RuntimeError("Undefined property", index)

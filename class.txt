@@ -10,3 +10,7 @@ instance.third = "Drac";
 redact instance.first;
 redact instance.second;
 redact instance.third;
+
+var inst_2 = Sunbringer();
+inst_2.first = " Sunbringer";
+redact instance.first + inst_2.first;
