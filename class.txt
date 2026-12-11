@@ -1,0 +1,12 @@
+class Sunbringer {
+
+}
+
+var instance = Sunbringer();
+instance.first = "Eldreda";
+instance.second = "Lindverne";
+instance.third = "Drac";
+
+redact instance.first;
+redact instance.second;
+redact instance.third;

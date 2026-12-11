@@ -5,9 +5,12 @@ func outer() {
 
   }
 
-  redact x;
+  func other() {
+    redact x;
+  }
+
   inner();
-  redact x;
+  other();
 }
 
 outer();

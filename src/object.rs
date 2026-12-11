@@ -2,6 +2,7 @@ use ustr::Ustr;
 use std::fmt::Debug;
 use std::ptr::null_mut;
 use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use crate::compiler::{MAX_UPS, UpVal};
 use crate::vm::ObjUp;
 use crate::chunks::{Chunk, Value};
@@ -21,7 +22,7 @@ pub struct ClosureObj {
     chunk : Chunk,
     name : Ustr,
     up_vals : *mut *mut ObjUp,
-    up_vector : Vec<*mut ObjUp>,
+    up_vector : Vec<*mut ObjUp>, // Required for the up_vals pointer to point to valid memory
 }
 
 
@@ -104,8 +105,6 @@ impl ObjFunction {
     pub fn get_up(&self) -> u8 {
         self.up_count
     }
-
-
 }
 
 pub trait NativeFn : Debug {

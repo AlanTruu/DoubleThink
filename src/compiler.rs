@@ -23,7 +23,7 @@ const RULES : [Rule ; 40] = [
     (None, None, Precedence::None), // left brace
     (None, None, Precedence::None), // right brace
     (None, None, Precedence::None), // comma
-    (None, None, Precedence::None), // dot
+    (None, Some(dot), Precedence::Call), // dot
     (Some(unary), Some(binary), Precedence::Term), // minus
     (None, Some(binary), Precedence::Term), // plus
     (None, None, Precedence::None), //semicolon
@@ -214,7 +214,9 @@ fn expression(compiler : &mut Compiler, chunk : *mut Chunk) {
 
 fn declaration(compiler : &mut Compiler, chunk : *mut Chunk) {
     unsafe {
-        if let Some(func_token) = eat_token(&mut *compiler.tokens, TokenType::Func) {
+        if let Some(class_token) = eat_token(&mut *compiler.tokens, TokenType::Class) {
+            class_declaration(compiler, chunk, &class_token);
+        } else if let Some(func_token) = eat_token(&mut *compiler.tokens, TokenType::Func) {
             func_declaration(compiler, chunk, &func_token);
         } else if let Some(var_token) = eat_token(&mut *compiler.tokens, TokenType::Var) {
             var_declaration(compiler, chunk, &var_token);
@@ -630,6 +632,32 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
     }
 }
 
+fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token : &Token) {
+    unsafe {
+        let Some(id) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(i) = tok.get_type() {true} else {false}) else {
+            error_at(class_token, "Expected identifier after class");
+            return
+        };
+
+        let idx = make_constant(chunk, Value::Identifier(id.get_lexeme()));
+        let line = class_token.get_line();
+
+        declare_variable(compiler, class_token);
+        emit_bytes(chunk, Instruction::Class as u8, idx, line);
+        define_variable(compiler, chunk, idx, line);
+
+        let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) else {
+            error_at(class_token, "Expected identifier after class");
+            return
+        };
+
+        let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::RightBrace = tok.get_type() {true} else {false}) else {
+            error_at(class_token, "Expected identifier after class");
+            return
+        };
+    }
+}
+
 fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
     let (Some(id), name) = parse_variable(compiler, chunk, func_token) else {
         error_at(func_token, "Expect function name");
@@ -759,6 +787,30 @@ fn call(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, _can_as
     emit_bytes(chunk, Instruction::Call as u8, arg_count, operator.get_line());
 }
 
+fn dot(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, can_assign : bool) {
+    unsafe {
+        let Some(id) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+            error_at(operator, "Expect property name after '.'");
+            return
+        };
+
+        let name = make_constant(chunk, Value::Identifier(id.get_lexeme()));
+
+        let line = operator.get_line();
+
+        // check for equal sign
+        if let TokenType::Equal = (*compiler.tokens).peek().unwrap().get_type() && can_assign {
+            (*compiler.tokens).next();
+            expression(compiler, chunk);
+            emit_bytes(chunk, Instruction::SetProperty as u8, name, line);
+        } else {
+            emit_bytes(chunk, Instruction::GetProperty as u8, name, line);
+        }
+    }
+
+
+}
+
 fn literal(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {
     let line_number = token.get_line();
 
@@ -796,16 +848,10 @@ fn parse_precedence(compiler : &mut Compiler, chunk : *mut Chunk, precedence : P
         prefix_func(compiler, chunk, &mut item, can_assign);
 
         while let Some(item) = (*compiler.tokens).peek() {
-            // DEBUGGING!
-            // let new_rule = get_rule(token.get_type()).2;
-            // println!("Current rule {:?} vs New rule {:?}", precedence, new_rule);
-
             if precedence as u8 <= (get_rule(item.get_type()).2 as u8) {
                 let mut token = (*compiler.tokens).next().unwrap();
 
                 if let Some(infix_func) = get_rule(token.get_type()).1 {
-                    // DEBUGGING!
-                    // println!("For token {:?} with precedence {:?} got infix_func {:?}", token, precedence, infix_func);
                     infix_func(compiler, chunk, &mut token, can_assign);
 
                     if let TokenType::Equal = token.get_type() && can_assign {

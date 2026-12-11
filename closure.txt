@@ -1,6 +1,7 @@
 func outer() {
   var x = "outside";
   func inner() {
+    x = x + "inside";
     redact x;
   }
 

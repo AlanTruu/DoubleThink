@@ -1,14 +1,16 @@
+use std::cell::RefCell;
 use std::ptr::null_mut;
 use std::{mem, ptr};
 use std::mem::discriminant;
 use std::rc::Rc;
 use ustr::{Ustr, UstrMap, ustr};
 use crate::chunks::{Value};
+use crate::class::{Class, ClassInstance};
 use crate::compiler::{Compiler, MAX_UPS};
 use crate::debug::disassemble_instruction;
 use crate::object::{ClosureObj, NativeFn, ObjFunction};
 use crate::vm::InterpretResult::RuntimeError;
-use crate::native::Clock;
+use crate::native::Native;
 
 const DEBUG : bool = false;
 const FRAMES_MAX : usize = 64;
@@ -66,7 +68,7 @@ impl CallFrame {
 impl VM {
     pub fn new() -> Self {
         let mut globals = UstrMap::default();
-        globals.insert("clock".into(), Value::NativeFunction(Rc::new(Clock)));
+        globals.insert("clock".into(), Value::NativeFunction(Rc::new(Native::Time)));
 
         Self {
             stack : Vec::with_capacity(STACK_MAX),
@@ -452,6 +454,15 @@ impl VM {
 
                             self.stack.push(val);
                         }
+                        Value::Class(class) => {
+                            let instance = ClassInstance::new(&class);
+
+                            for _ in 0..arg_count + 1 {
+                                self.stack.pop();
+                            }
+
+                            self.stack.push(Value::CInstance(Rc::new(RefCell::new(instance))));
+                        }
                         _ => todo!()
                     }
                 }
@@ -514,7 +525,54 @@ impl VM {
                     let last = self.stack.last_mut().unwrap() as *mut Value;
                     close_up_vals(self, last);
                     self.stack.pop();
+                }
+                // Class
+                0x1d => {
+                    let class_name = read_constant(frame).unwrap();
 
+                    if let Value::Identifier(name) = class_name {
+                        self.stack.push(Value::Class(Class::new(name)));
+                    } else {
+                        eprintln!("No class name");
+                    }
+                }
+                // Get Property
+                0x1e => {
+                    let top = self.stack.last().unwrap();
+
+                    if let Value::CInstance(instance) = top {
+                        let Value::Identifier(id) = read_constant(frame).unwrap() else {
+                            panic!("Expected instance identifier")
+                        };
+
+                        let val_or_none = instance.borrow().get_property(id).cloned();
+
+                        if let Some(val) = val_or_none {
+                            self.stack.push(val);
+                        } else {
+                            return InterpretResult::RuntimeError("Undefined property", index)
+                        }
+                    } else {
+                        return InterpretResult::RuntimeError("Only class instances have properties", index)
+                    }
+                }
+                // Set Property
+                0x1f => {
+                    let inst = self.stack.iter().nth_back(1).unwrap();
+
+                    let Value::Identifier(property) = read_constant(frame).unwrap() else {
+                        return InterpretResult::RuntimeError("Not an class identifier", index);
+                    };
+
+                    if let Value::CInstance(instance) = inst {
+                        instance.borrow_mut().set_property(property, self.stack.last().unwrap());
+                    } else {
+                        return InterpretResult::RuntimeError("Not an instance", index);
+                    }
+
+                    let val = self.stack.pop().unwrap();
+                    self.stack.pop();
+                    self.stack.push(val);
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
@@ -541,7 +599,7 @@ fn close_up_vals(vm: &mut VM, last : *mut Value) {
     }
 }
 
-fn call_native(func : Rc<dyn NativeFn>, arg_count : usize, stack : &mut [Value]) -> Value {
+fn call_native(func : Rc<Native>, arg_count : usize, stack : &mut [Value]) -> Value {
     let length = stack.len();
     let slots = length - arg_count as usize - 1;
 
@@ -571,7 +629,7 @@ fn capture_up(vm : &mut VM, local : *mut Value) -> *mut ObjUp {
         }
 
         if !up_val.is_null() && (*up_val).val == local {
-            // println!("Found an upval");
+            println!("Found an upval");
             return up_val
         }
     }
@@ -581,6 +639,7 @@ fn capture_up(vm : &mut VM, local : *mut Value) -> *mut ObjUp {
     let created = Box::into_raw(Box::new(created_up));
 
     unsafe {
+        println!("Creating up value");
         (*created).next = up_val;
 
         if previous.is_null() {

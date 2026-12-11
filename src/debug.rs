@@ -7,7 +7,6 @@ pub fn disassemble_chunk(chunk : &Chunk, name : &str) {
     while offset < chunk.get_code().len() {
         offset = disassemble_instruction(chunk, offset);
     }
-
 }
 
 pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
@@ -82,10 +81,14 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x1a => byte_instruction("OP_GETUP", offset, chunk),
         0x1b => byte_instruction("OP_SETUP", offset, chunk),
         0x1c => simple_instruction("OP_CLOSEUP", offset),
+        0x1d => constant_instruction("OP_CLASS", offset, chunk),
+        0x1e => constant_instruction("OP_GET_PROPERTY", offset, chunk),
+        0x1f => constant_instruction("OP_SET_PROPERTY", offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;
         }
+
     }
 }
 
