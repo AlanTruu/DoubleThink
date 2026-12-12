@@ -1,16 +1,22 @@
 Ministry Truth {
     func init(first) {
-
+        this.name = first;
     }
 
     func print(first, second) {
         redact first + second;
+    }
+
+    func show_name() {
+        redact this.name;
     }
 }
 
 redact Truth;
 
 var mini = Truth();
+mini.init("Roboute Guilliman");
 mini.print(60, 7);
+mini.show_name();
 
 redact mini;

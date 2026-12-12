@@ -22,7 +22,7 @@ fn test_scanner() {
 fn test_compiler() {
     let test_line = "1 + (3*4);";
 
-    let compiler = Compiler::new(test_line);
+    let compiler = Compiler::new(test_line, crate::compiler::FunctionType::Function);
 
     assert_eq!(compiler.get_token_count(), 8);
 }

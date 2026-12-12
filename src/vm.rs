@@ -97,7 +97,7 @@ impl VM {
     /// Creates an empty chunk and passes it to the compiler,
     /// executes resulting bytecode.
     pub fn interpret(&mut self,  source : &str) -> InterpretResult {
-        let mut compiler = Compiler::new(source);
+        let mut compiler = Compiler::new(source, crate::compiler::FunctionType::Function);
 
         let func = compiler.compile();
 
@@ -466,6 +466,9 @@ impl VM {
                         }
                         Value::Bound(bound) => {
                             let new_frame = call(bound.get_method().clone(), arg_count, &mut self.stack);
+                            let length = self.stack.len();
+                            self.stack[length - arg_count as usize - 1] = bound.get_receiver();
+
                             self.frames.push(new_frame);
 
                             frame = self.frames.as_mut_ptr();
@@ -627,7 +630,7 @@ fn define_method(stack : &mut [Value], name : &Ustr) {
     let method = stack.last().unwrap();
 
     let val = stack.iter().nth_back(1).unwrap();
-    
+
     if let Value::Class(class) = val {
         class.borrow_mut().insert_method(name, method);
     }
@@ -667,7 +670,6 @@ fn bind_method(stack : &mut Vec<Value>, class : &Rc<RefCell<Class>>, name : &Ust
     stack.pop();
 
     stack.push(Value::Bound(Rc::new(bound_method)));
-    println!("Returning true");
     return true
 }
 

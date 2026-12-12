@@ -87,4 +87,8 @@ impl BoundMethod {
     pub fn get_method(&self) -> &Rc<ClosureObj> {
         &self.method
     }
+
+    pub fn get_receiver(&self) -> Value {
+        self.receiver.clone()
+    }
 }

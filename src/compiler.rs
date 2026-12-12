@@ -52,7 +52,7 @@ const RULES : [Rule ; 40] = [
     (None, None, Precedence::None), // redact
     (None, None, Precedence::None), // return
     (None, None, Precedence::None),// super
-    (None, None, Precedence::None), // this
+    (Some(this), None, Precedence::None), // this
     (Some(literal), None, Precedence::None), // truth
     (None, None, Precedence::None), // Var
     (None, None, Precedence::None), // While
@@ -63,7 +63,8 @@ const RULES : [Rule ; 40] = [
 pub enum FunctionType {
     Function,
     Script,
-    Closure
+    Closure,
+    Method
 }
 
 pub struct Compiler {
@@ -120,10 +121,20 @@ impl Local {
 }
 
 impl Compiler {
-    pub fn new(source : &str) -> Self {
+    pub fn new(source : &str, func_type: FunctionType) -> Self {
         let mut locals : Vec<Local> = Vec::with_capacity(u8::MAX as usize + 1);
-        locals.push(Local::new("".into(), Some(0)));
+
         let tokens = Box::into_raw(Box::new(init_scanner(source).into_iter().peekable()));
+
+        match func_type {
+            FunctionType::Function => {
+                locals.push(Local::new("".into(), Some(0)));
+            }
+            _ => {
+                locals.push(Local::new("this".into(), Some(0)));
+            }
+        }
+
         Self {
             tokens,
             chunk : Box::into_raw(Box::new(Chunk::new())),
@@ -137,9 +148,17 @@ impl Compiler {
         }
     }
 
-    pub fn with_enclosing_and_tokens(tokens : *mut Peekable<std::vec::IntoIter<Token>>, enclosing : *mut Compiler, name : Ustr) -> Self {
+    pub fn with_enclosing_and_tokens(tokens : *mut Peekable<std::vec::IntoIter<Token>>, enclosing : *mut Compiler, name : Ustr, func_type : FunctionType) -> Self {
         let mut locals : Vec<Local> = Vec::with_capacity(u8::MAX as usize + 1);
-        locals.push(Local::new(name, Some(0)));
+
+        match func_type {
+            FunctionType::Function => {
+                locals.push(Local::new("".into(), Some(0)));
+            }
+            _ => {
+                locals.push(Local::new("this".into(), Some(0)));
+            }
+        }
 
         Self {
             tokens,
@@ -562,7 +581,7 @@ fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
 
 fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, name : Ustr, func_type : FunctionType) {
     unsafe {
-        let mut new_compiler = Compiler::with_enclosing_and_tokens(compiler.tokens, compiler as *mut Compiler, name);
+        let mut new_compiler = Compiler::with_enclosing_and_tokens(compiler.tokens, compiler as *mut Compiler, name, func_type);
         let new_chunk = new_compiler.chunk;
         begin_scope(&mut new_compiler);
 
@@ -700,7 +719,7 @@ fn method(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
 
         let constant = make_constant(chunk, Value::Identifier(id.get_lexeme()));
 
-        function(compiler, chunk, func_token, id.get_lexeme(), FunctionType::Function);
+        function(compiler, chunk, func_token, id.get_lexeme(), FunctionType::Method);
         emit_bytes(chunk, Instruction::Method as u8, constant, func_token.get_line());
     }
 }
@@ -926,6 +945,10 @@ fn variable(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_as
     named_variable(compiler, chunk, token, can_assign)
 }
 
+fn this(compiler : &mut Compiler, chunk : *mut Chunk, this_token : &Token, _can_assign : bool) {
+    variable(compiler, chunk, this_token, false);
+}
+
 fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, can_assign : bool) {
     let (get_instr, set_instr, index) =  {
         match resolve_local(compiler, name) {
@@ -936,7 +959,6 @@ fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, c
                 } else {
                     (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
                 }
-                // (Instruction::GetGlobal, Instruction::SetGlobal, make_constant(chunk, Value::Identifier(name.get_lexeme())))
             }
         }
     };
