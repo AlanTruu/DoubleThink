@@ -1,0 +1,19 @@
+Ministry Plenty {
+    func init(name) {
+        this.name = name;
+    }
+
+    func show() {
+        return this.name;
+    }
+}
+
+var time_1 = clock();
+var mini = Plenty("Hi I'm Miniplent");
+redact mini.show();
+
+for (var i = 0; i < 1000000; i = i + 1) {
+    redact mini.show();
+}
+
+redact clock() - time_1;

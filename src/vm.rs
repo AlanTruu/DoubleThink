@@ -457,12 +457,21 @@ impl VM {
                         }
                         Value::Class(class) => {
                             let instance = ClassInstance::new(&class);
+                            let length = self.stack.len();
+                            self.stack[length - arg_count as usize - 1] = Value::CInstance(Rc::new(RefCell::new(instance)));
 
-                            for _ in 0..arg_count + 1 {
-                                self.stack.pop();
+                            if let Some(Value::Closure(closure)) = class.borrow().get_method(&ustr("init")) {
+                                let new_frame = call(Rc::clone(closure), arg_count, &mut self.stack);
+                                self.frames.push(new_frame);
+
+                                frame = self.frames.as_mut_ptr();
+
+                                unsafe {
+                                    frame = frame.add(self.frames.len()-1);
+                                }
+                            } else if arg_count != 0 {
+                                return InterpretResult::RuntimeError("Expected 0 arguments", index)
                             }
-
-                            self.stack.push(Value::CInstance(Rc::new(RefCell::new(instance))));
                         }
                         Value::Bound(bound) => {
                             let new_frame = call(bound.get_method().clone(), arg_count, &mut self.stack);
@@ -559,12 +568,15 @@ impl VM {
                             panic!("Expected instance identifier")
                         };
 
+                        // check for property
                         let val_or_none = instance.borrow().get_property(id).cloned();
 
                         if let Some(val) = val_or_none {
                             self.stack.pop();
                             self.stack.push(val);
                         } else if !bind_method(&mut self.stack, instance.borrow().get_class(), &id) {
+
+                            // if it was not a property or method, return a runtime error
                             return InterpretResult::RuntimeError("Could not bind method", index)
                         }
                     } else {
@@ -599,12 +611,52 @@ impl VM {
                     } else {
                         eprintln!("Not a valid method identifier")
                     }
+                }
+                // Invoke
+                0x21 => {
+                    let method = read_constant(frame).unwrap();
+                    let (arg_count_or_none, _) = read_byte(frame);
 
+                    let Value::Identifier(i) = method else {
+                        return InterpretResult::RuntimeError("Not an identifier", index)
+                    };
+
+                    let Some(new_frame) = invoke(&i, arg_count_or_none.unwrap(), &mut self.stack) else {
+                        return InterpretResult::RuntimeError("Could not invoke", index)
+                    };
+
+                    self.frames.push(new_frame);
+
+                    frame = self.frames.as_mut_ptr();
+                    unsafe {
+                        frame = frame.add(self.frames.len()-1);
+                    }
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
         }
         InterpretResult::Ok
+    }
+}
+
+fn invoke(name : &Ustr, arg_count : u8, stack : &mut [Value]) -> Option<CallFrame> {
+    let length = stack.len();
+
+    let receiver = stack[length - arg_count as usize - 1].clone();
+
+    if let Value::CInstance(instance) = receiver {
+        let class = instance.borrow().get_class().clone();
+        invoke_from_class(&class, name, arg_count, stack)
+    } else {
+        None
+    }
+}
+
+fn invoke_from_class(class : &Rc<RefCell<Class>>, name : &Ustr, arg_count : u8, stack : &mut [Value]) -> Option<CallFrame> {
+    if let Some(Value::Closure(closure)) = class.borrow().get_method(name) {
+        Some(call(Rc::clone(closure), arg_count , stack))
+    } else {
+        None
     }
 }
 

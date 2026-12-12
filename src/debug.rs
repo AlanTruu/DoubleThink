@@ -85,12 +85,22 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x1e => constant_instruction("OP_GET_PROPERTY", offset, chunk),
         0x1f => constant_instruction("OP_SET_PROPERTY", offset, chunk),
         0x20 => constant_instruction("OP_METHOD", offset, chunk),
+        0x21 => invoke_instruction("OP_INVOKE", offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;
         }
 
     }
+}
+
+fn invoke_instruction(name : &str, offset : usize, chunk : &Chunk) -> usize {
+    let constant = chunk.get_code()[offset + 1];
+    let arg_count = chunk.get_code()[offset + 2];
+    println!("{} {} {}", name, arg_count, constant);
+    println!("{}", chunk.get_values()[constant as usize]);
+
+    return offset + 3
 }
 
 fn byte_instruction(name : &str, offset : usize, chunk : &Chunk) -> usize {

@@ -60,11 +60,13 @@ const RULES : [Rule ; 40] = [
     (None, None, Precedence::None), // EOF
 ];
 
+#[derive(Copy, Clone, Debug)]
 pub enum FunctionType {
     Function,
     Script,
     Closure,
-    Method
+    Method,
+    Initializer
 }
 
 pub struct Compiler {
@@ -77,6 +79,12 @@ pub struct Compiler {
     pub enclosing : *mut Compiler,
     pub func_up_count : u8,
     pub up_vals : [UpVal ; MAX_UPS as usize],
+    pub class_compiler : *mut ClassCompiler
+}
+
+#[derive(Debug)]
+pub struct ClassCompiler {
+    enclosing : *mut ClassCompiler
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -139,12 +147,13 @@ impl Compiler {
             tokens,
             chunk : Box::into_raw(Box::new(Chunk::new())),
             function : None,
-            function_type : FunctionType::Function,
+            function_type : func_type,
             locals,
             scope_depth : 0,
             enclosing : null_mut(),
             func_up_count : 0,
             up_vals : [UpVal::default(); MAX_UPS as usize],
+            class_compiler : null_mut()
         }
     }
 
@@ -164,12 +173,13 @@ impl Compiler {
             tokens,
             chunk : Box::into_raw(Box::new(Chunk::new())),
             function : None,
-            function_type : FunctionType::Function,
+            function_type : func_type,
             locals,
             scope_depth : 0,
             enclosing,
             func_up_count : 0,
-            up_vals : [UpVal::default(); MAX_UPS as usize]
+            up_vals : [UpVal::default(); MAX_UPS as usize],
+            class_compiler : null_mut()
         }
     }
 
@@ -204,7 +214,7 @@ impl Compiler {
 
     /// Generate Function from current chunk.
     fn end_compiler(&mut self, arity : u8, name : Ustr) -> (Option<Rc<ObjFunction>>, Option<[UpVal; 10]>) {
-        emit_return(self.chunk);
+        emit_return(self.chunk, self.function_type);
         unsafe {
             // disassemble_chunk(&*chunk, "DEBUG CHUNK");
 
@@ -217,6 +227,7 @@ impl Compiler {
             let chunk = Box::from_raw(self.chunk);
             self.chunk = ptr::null_mut();
             self.enclosing = null_mut();
+            self.class_compiler = null_mut();
 
             // Create ObjFunction with chunk
             let mut obj_func = ObjFunction::with_chunk(arity, name, *chunk);
@@ -405,8 +416,13 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
             on_statement(compiler, chunk, &on_token);
         } else if let Some(return_token) = (*compiler.tokens).next_if(|tok| if let TokenType::Return = tok.get_type() {true} else {false}) {
             if let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) {
-                emit_return(chunk);
+                emit_return(chunk, compiler.function_type);
             } else {
+                if let FunctionType::Initializer = compiler.function_type {
+                    error_at(&return_token, "Can't return a value from an init");
+                    return
+                }
+
                 expression(compiler, chunk);
 
                 let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) else {
@@ -582,6 +598,8 @@ fn block(compiler : &mut Compiler, chunk : *mut Chunk, left_brace : &Token) {
 fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, name : Ustr, func_type : FunctionType) {
     unsafe {
         let mut new_compiler = Compiler::with_enclosing_and_tokens(compiler.tokens, compiler as *mut Compiler, name, func_type);
+        new_compiler.class_compiler = compiler.class_compiler;
+
         let new_chunk = new_compiler.chunk;
         begin_scope(&mut new_compiler);
 
@@ -591,29 +609,31 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
         };
 
         // Get function params
-        let mut arity : u8 = 0;
-
-        loop {
-            let (index, _) = parse_variable(&mut new_compiler, new_chunk, func_token);
-
-            if let None = index {
-                break
-            }
-
-            arity += 1;
-
-            if arity > u8::MAX {
-                error_at(func_token, "Can't have more than 255 parameters");
-                return
-            }
-
-            let constant = index.unwrap();
-            define_variable(&mut new_compiler, new_chunk, constant, func_token.get_line());
-
-            let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Comma) else {
-                break
-            };
-        }
+//         let mut arity : u8 = 0;
+//
+//         loop {
+//             let (index, _) = parse_variable(&mut new_compiler, new_chunk, func_token);
+//
+//             if let None = index {
+//                 break
+//             }
+//
+//             arity += 1;
+//
+//             if arity > u8::MAX {
+//                 error_at(func_token, "Can't have more than 255 parameters");
+//                 return
+//             }
+//
+//             let constant = index.unwrap();
+//             define_variable(&mut new_compiler, new_chunk, constant, func_token.get_line());
+//
+//             let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Comma) else {
+//                 break
+//             };
+//         }
+//
+        let arity = argument_list(&mut new_compiler, new_chunk, func_token);
 
         let Some(_right_paren) = eat_token(&mut *compiler.tokens, TokenType::RightParen) else {
             error_at(func_token, "Expect ')' after params");
@@ -651,6 +671,37 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
     }
 }
 
+fn argument_list(mut compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) -> u8 {
+    // Get function params
+    let mut arity : u8 = 0;
+
+    loop {
+        let (index, _) = parse_variable(&mut compiler, chunk, func_token);
+
+        if let None = index {
+            break
+        }
+
+        arity += 1;
+
+        if arity > u8::MAX {
+            error_at(func_token, "Can't have more than 255 parameters");
+            return 0
+        }
+
+        let constant = index.unwrap();
+        define_variable(&mut compiler, chunk, constant, func_token.get_line());
+
+        unsafe {
+            let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Comma) else {
+                break
+            };
+        }
+    }
+
+    arity
+}
+
 fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token : &Token) {
     unsafe {
         let Some(id) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
@@ -664,6 +715,12 @@ fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token :
         declare_variable(compiler, class_token);
         emit_bytes(chunk, Instruction::Class as u8, idx, line);
         define_variable(compiler, chunk, idx, line);
+
+        let class_comp = Box::into_raw(Box::new(ClassCompiler {
+            enclosing : compiler.class_compiler
+        }));
+
+        compiler.class_compiler = class_comp;
 
         named_variable(compiler, chunk, &id, false);
 
@@ -691,6 +748,11 @@ fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token :
         };
 
         emit_byte(chunk, Instruction::Pop as u8, class_token.get_line());
+
+        compiler.class_compiler = (*class_comp).enclosing;
+        (*class_comp).enclosing = null_mut();
+
+        drop(Box::from_raw(class_comp));
     }
 }
 
@@ -719,7 +781,12 @@ fn method(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
 
         let constant = make_constant(chunk, Value::Identifier(id.get_lexeme()));
 
-        function(compiler, chunk, func_token, id.get_lexeme(), FunctionType::Method);
+        if id.get_lexeme() == "init" {
+            function(compiler, chunk, func_token, id.get_lexeme(), FunctionType::Initializer);
+        } else {
+            function(compiler, chunk, func_token, id.get_lexeme(), FunctionType::Method);
+        }
+
         emit_bytes(chunk, Instruction::Method as u8, constant, func_token.get_line());
     }
 }
@@ -853,7 +920,18 @@ fn dot(compiler : &mut Compiler, chunk : *mut Chunk, operator : &Token, can_assi
             (*compiler.tokens).next();
             expression(compiler, chunk);
             emit_bytes(chunk, Instruction::SetProperty as u8, name, line);
-        } else {
+        }
+        else if let TokenType::LeftParen = (*compiler.tokens).peek().unwrap().get_type() {
+            (*compiler.tokens).next();
+            let arg_count = argument_list(compiler, chunk, operator);
+            let TokenType::RightParen = eat_token(&mut *compiler.tokens, TokenType::RightParen).unwrap().get_type() else {
+                error_at(operator, "Expected ')' after argument list");
+                return
+            };
+            emit_bytes(chunk, Instruction::Invoke as u8, name, line);
+            emit_byte(chunk, arg_count, line);
+        }
+        else {
             emit_bytes(chunk, Instruction::GetProperty as u8, name, line);
         }
     }
@@ -946,6 +1024,11 @@ fn variable(compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, can_as
 }
 
 fn this(compiler : &mut Compiler, chunk : *mut Chunk, this_token : &Token, _can_assign : bool) {
+    if compiler.class_compiler.is_null() {
+        error_at(this_token, "Can't use 'this' outside of a class");
+        return
+    }
+
     variable(compiler, chunk, this_token, false);
 }
 
@@ -1105,9 +1188,14 @@ fn emit_constant(chunk : *mut Chunk, value : Value, line : usize) {
     emit_bytes(chunk, Instruction::Constant as u8, make_constant(chunk, value), line);
 }
 
-fn emit_return(chunk : *mut Chunk) {
+fn emit_return(chunk : *mut Chunk, func_type : FunctionType) {
     // 999 Will serve as sentinel value
-    emit_byte(chunk, Instruction::Nil as u8, 999);
+    if let FunctionType::Initializer = func_type {
+        emit_bytes(chunk, Instruction::GetLocal as u8, 0, 999);
+    } else {
+        emit_byte(chunk, Instruction::Nil as u8, 999);
+    }
+
     emit_byte(chunk, Instruction::Ret as u8, 999);
 }
 

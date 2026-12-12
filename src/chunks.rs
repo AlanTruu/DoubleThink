@@ -42,7 +42,8 @@ pub enum Instruction {
     Class = 0x1d,
     GetProperty = 0x1e,
     SetProperty = 0x1f,
-    Method = 0x20
+    Method = 0x20,
+    Invoke = 0x21
 }
 
 #[derive(Clone, Debug)]
