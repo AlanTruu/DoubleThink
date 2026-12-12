@@ -1,0 +1,16 @@
+Ministry Truth {
+    func init(first) {
+
+    }
+
+    func print(first, second) {
+        redact first + second;
+    }
+}
+
+redact Truth;
+
+var mini = Truth();
+mini.print(60, 7);
+
+redact mini;

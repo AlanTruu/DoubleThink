@@ -1,40 +1,56 @@
 use std::collections::HashMap;
-use crate::chunks::Value;
+use std::rc::Rc;
+use std::cell::RefCell;
+use crate::{chunks::Value, object::ClosureObj};
 use ustr::{Ustr, UstrMap};
 
 #[derive(Debug, Clone)]
 pub struct Class {
-    name : Ustr
+    name : Ustr,
+    methods : UstrMap<Value>
 }
 
 impl Class {
     pub fn new(name : Ustr) -> Self {
         Self {
-            name
+            name,
+            methods : UstrMap::default()
         }
     }
 
     pub fn get_name(&self) -> Ustr {
         self.name
     }
+
+    pub fn insert_method(&mut self, name : &Ustr, value : &Value) {
+        self.methods.insert(name.clone(), value.clone());
+    }
+
+    pub fn get_method(&self, name : &Ustr) -> Option<&Value> {
+        self.methods.get(name)
+    }
+
+    pub fn get_methods(&self) -> &UstrMap<Value> {
+        &self.methods
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct ClassInstance {
-    class : Class,
+    class : Rc<RefCell<Class>>,
     field : UstrMap<Value>
 }
 
 impl ClassInstance {
-    pub fn new(class : &Class) -> Self {
+    pub fn new(class : &Rc<RefCell<Class>>) -> Self {
         Self {
-            class : class.clone(),
+            class : Rc::clone(class),
             field : UstrMap::default()
         }
     }
 
     pub fn get_name(&self) -> Ustr {
-        self.class.get_name()
+        self.class.borrow().get_name()
     }
 
     pub fn get_property(&self, name : Ustr) -> Option<&Value> {
@@ -47,5 +63,28 @@ impl ClassInstance {
         } else {
             self.field.insert(key, val.clone());
         }
+    }
+
+    pub fn get_class(&self) -> &Rc<RefCell<Class>> {
+        &self.class
+    }
+}
+
+#[derive(Debug)]
+pub struct BoundMethod {
+    method : Rc<ClosureObj>,
+    receiver : Value
+}
+
+impl BoundMethod {
+    pub fn new(method : &Rc<ClosureObj>, receiver : &Value) -> Self {
+        Self {
+            method : Rc::clone(&method),
+            receiver : receiver.clone()
+        }
+    }
+
+    pub fn get_method(&self) -> &Rc<ClosureObj> {
+        &self.method
     }
 }

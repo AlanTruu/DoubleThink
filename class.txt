@@ -1,4 +1,4 @@
-class Sunbringer {
+Ministry Sunbringer {
 
 }
 
@@ -14,3 +14,10 @@ redact instance.third;
 var inst_2 = Sunbringer();
 inst_2.first = " Sunbringer";
 redact instance.first + inst_2.first;
+
+redact type(inst_2);
+
+Ministry Love {
+}
+
+redact Love;

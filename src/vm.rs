@@ -5,7 +5,7 @@ use std::mem::discriminant;
 use std::rc::Rc;
 use ustr::{Ustr, UstrMap, ustr};
 use crate::chunks::{Value};
-use crate::class::{Class, ClassInstance};
+use crate::class::{BoundMethod, Class, ClassInstance};
 use crate::compiler::{Compiler, MAX_UPS};
 use crate::debug::disassemble_instruction;
 use crate::object::{ClosureObj, NativeFn, ObjFunction};
@@ -69,6 +69,7 @@ impl VM {
     pub fn new() -> Self {
         let mut globals = UstrMap::default();
         globals.insert("clock".into(), Value::NativeFunction(Rc::new(Native::Time)));
+        globals.insert("type".into(), Value::NativeFunction(Rc::new(Native::Type)));
 
         Self {
             stack : Vec::with_capacity(STACK_MAX),
@@ -463,6 +464,16 @@ impl VM {
 
                             self.stack.push(Value::CInstance(Rc::new(RefCell::new(instance))));
                         }
+                        Value::Bound(bound) => {
+                            let new_frame = call(bound.get_method().clone(), arg_count, &mut self.stack);
+                            self.frames.push(new_frame);
+
+                            frame = self.frames.as_mut_ptr();
+
+                            unsafe {
+                                frame = frame.add(self.frames.len()-1);
+                            }
+                        }
                         _ => todo!()
                     }
                 }
@@ -531,14 +542,14 @@ impl VM {
                     let class_name = read_constant(frame).unwrap();
 
                     if let Value::Identifier(name) = class_name {
-                        self.stack.push(Value::Class(Class::new(name)));
+                        self.stack.push(Value::Class(Rc::new(RefCell::new(Class::new(name)))));
                     } else {
                         eprintln!("No class name");
                     }
                 }
                 // Get Property
                 0x1e => {
-                    let top = self.stack.last().unwrap();
+                    let top = self.stack.last().cloned().unwrap();
 
                     if let Value::CInstance(instance) = top {
                         let Value::Identifier(id) = read_constant(frame).unwrap() else {
@@ -550,8 +561,8 @@ impl VM {
                         if let Some(val) = val_or_none {
                             self.stack.pop();
                             self.stack.push(val);
-                        } else {
-                            return InterpretResult::RuntimeError("Undefined property", index)
+                        } else if !bind_method(&mut self.stack, instance.borrow().get_class(), &id) {
+                            return InterpretResult::RuntimeError("Could not bind method", index)
                         }
                     } else {
                         return InterpretResult::RuntimeError("Only class instances have properties", index)
@@ -574,6 +585,18 @@ impl VM {
                     let val = self.stack.pop().unwrap();
                     self.stack.pop();
                     self.stack.push(val);
+                }
+                // Method
+                0x20 => {
+                    let name = read_constant(frame).unwrap();
+
+                    if let Value::Identifier(id) = name {
+                        define_method(&mut self.stack, &id);
+                        self.stack.pop();
+                    } else {
+                        eprintln!("Not a valid method identifier")
+                    }
+
                 }
                 _ => return InterpretResult::RuntimeError("No bytes", 0)
             }
@@ -600,6 +623,16 @@ fn close_up_vals(vm: &mut VM, last : *mut Value) {
     }
 }
 
+fn define_method(stack : &mut [Value], name : &Ustr) {
+    let method = stack.last().unwrap();
+
+    let val = stack.iter().nth_back(1).unwrap();
+    
+    if let Value::Class(class) = val {
+        class.borrow_mut().insert_method(name, method);
+    }
+}
+
 fn call_native(func : Rc<Native>, arg_count : usize, stack : &mut [Value]) -> Value {
     let length = stack.len();
     let slots = length - arg_count as usize - 1;
@@ -616,6 +649,26 @@ fn call_value(func : Rc<ClosureObj>, arg_count : u8, stack : &mut [Value], frame
     }
 
     frames.push(call(func.clone(), arg_count, stack));
+}
+
+fn bind_method(stack : &mut Vec<Value>, class : &Rc<RefCell<Class>>, name : &Ustr) -> bool {
+    let Some(method) = class.borrow().get_method(name).cloned() else {
+        eprintln!("Undefined method ============== {name}");
+        return false
+    };
+
+    let Value::Closure(closure) = method else {
+        eprintln!("Value should be closure");
+        return false
+    };
+
+    let bound_method = BoundMethod::new(&closure, stack.last().unwrap());
+
+    stack.pop();
+
+    stack.push(Value::Bound(Rc::new(bound_method)));
+    println!("Returning true");
+    return true
 }
 
 fn capture_up(vm : &mut VM, local : *mut Value) -> *mut ObjUp {

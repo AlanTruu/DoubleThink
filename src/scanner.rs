@@ -230,7 +230,7 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
 
                     let token_type = match u_1.as_str() {
                         "and" => TokenType::And,
-                        "class" => TokenType::Class,
+                        "Ministry" => TokenType::Class,
                         "otherwise" => TokenType::Otherwise,
                         "on" => TokenType::On,
                         "nil" => TokenType::Nil,

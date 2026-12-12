@@ -2,7 +2,7 @@ use std::{fmt, rc::Rc, cell::RefCell};
 use ustr::Ustr;
 use crate::object::{ClosureObj, NativeFn, ObjFunction};
 use crate::native::Native;
-use crate::class::{Class, ClassInstance};
+use crate::class::{BoundMethod, Class, ClassInstance};
 
 
 pub const DEFAULT_CAPACITY : usize = 8;
@@ -41,7 +41,8 @@ pub enum Instruction {
     CloseUp = 0x1c,
     Class = 0x1d,
     GetProperty = 0x1e,
-    SetProperty = 0x1f
+    SetProperty = 0x1f,
+    Method = 0x20
 }
 
 #[derive(Clone, Debug)]
@@ -54,8 +55,9 @@ pub enum Value {
     Function(Rc<ObjFunction>),
     NativeFunction(Rc<Native>),
     Closure(Rc<ClosureObj>),
-    Class(Class),
-    CInstance(Rc<RefCell<ClassInstance>>)
+    Class(Rc<RefCell<Class>>),
+    CInstance(Rc<RefCell<ClassInstance>>),
+    Bound(Rc<BoundMethod>)
 }
 
 impl fmt::Display for Value {
@@ -70,8 +72,9 @@ impl fmt::Display for Value {
             Value::Function(func) => write!(f, "{}", func.get_name()),
             Value::NativeFunction(_) => write!(f, "<native fn>"),
             Value::Closure(closure) => write!(f, "<Closure {}>", closure.get_name()),
-            Value::Class(class) => write!(f, "{} class", class.get_name()),
-            Value::CInstance(instance) => write!(f, "{} instance", instance.borrow().get_name())
+            Value::Class(class) => write!(f, "Ministry of {}", class.borrow().get_name()),
+            Value::CInstance(instance) => write!(f, "{} instance", instance.borrow().get_name()),
+            Value::Bound(bound) => write!(f, "{:?} instance", bound),
         }
     }
 }

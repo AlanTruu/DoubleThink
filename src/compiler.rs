@@ -634,7 +634,7 @@ fn function(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token, n
 
 fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token : &Token) {
     unsafe {
-        let Some(id) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(i) = tok.get_type() {true} else {false}) else {
+        let Some(id) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
             error_at(class_token, "Expected identifier after class");
             return
         };
@@ -646,15 +646,32 @@ fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token :
         emit_bytes(chunk, Instruction::Class as u8, idx, line);
         define_variable(compiler, chunk, idx, line);
 
+        named_variable(compiler, chunk, &id, false);
+
         let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::LeftBrace = tok.get_type() {true} else {false}) else {
             error_at(class_token, "Expected identifier after class");
             return
         };
 
+        loop {
+            if let Some(right_brace) = (*compiler.tokens).peek() && let TokenType::RightBrace = right_brace.get_type() {
+                break
+            }
+
+            let Some(func_token) = (*compiler.tokens).next_if(|tok| if let TokenType::Func = tok.get_type() {true} else {false}) else {
+                error_at(class_token, "Expected identifier after class");
+                return
+            };
+
+            method(compiler, chunk, &func_token);
+        }
+
         let Some(_) = (*compiler.tokens).next_if(|tok| if let TokenType::RightBrace = tok.get_type() {true} else {false}) else {
             error_at(class_token, "Expected identifier after class");
             return
         };
+
+        emit_byte(chunk, Instruction::Pop as u8, class_token.get_line());
     }
 }
 
@@ -672,6 +689,20 @@ fn func_declaration(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &
     function(compiler, chunk, func_token, name, FunctionType::Function);
 
     define_variable(compiler, chunk, id, func_token.get_line());
+}
+
+fn method(compiler : &mut Compiler, chunk : *mut Chunk, func_token : &Token) {
+    unsafe {
+        let Some(id) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+            error_at(func_token, "Expected identifier after func declaration");
+            return
+        };
+
+        let constant = make_constant(chunk, Value::Identifier(id.get_lexeme()));
+
+        function(compiler, chunk, func_token, id.get_lexeme(), FunctionType::Function);
+        emit_bytes(chunk, Instruction::Method as u8, constant, func_token.get_line());
+    }
 }
 
 fn begin_scope(compiler : &mut Compiler) {
