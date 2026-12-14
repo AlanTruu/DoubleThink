@@ -129,6 +129,14 @@ impl Token {
     pub fn get_line(&self) -> usize {
         self.line
     }
+
+    pub fn synthetic(t : TokenType, lexeme : &Ustr) -> Self {
+        Self {
+            t,
+            lexeme : *lexeme,
+            line : 99
+        }
+    }
 }
 
 pub fn init_scanner(source : &str) -> Vec<Token> {

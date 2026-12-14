@@ -53,8 +53,8 @@ impl ClassInstance {
         self.class.borrow().get_name()
     }
 
-    pub fn get_property(&self, name : Ustr) -> Option<&Value> {
-        self.field.get(&name)
+    pub fn get_property(&self, name : &Ustr) -> Option<&Value> {
+        self.field.get(name)
     }
 
     pub fn set_property(&mut self, key : Ustr, val : &Value) {

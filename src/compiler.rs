@@ -3,6 +3,7 @@ use crate::object::ObjFunction;
 use crate::scanner::init_scanner;
 use crate::scanner::{Token, TokenType};
 use ustr::{Ustr, ustr};
+use std::error;
 use std::iter::Peekable;
 use std::ops::Index;
 use std::ptr::{self, null_mut};
@@ -41,7 +42,7 @@ const RULES : [Rule ; 40] = [
     (Some(string), None, Precedence::None), // string
     (Some(number), None, Precedence::None), // number
     (None, Some(and), Precedence::And), // And
-    (None, None, Precedence::None), // class
+    (None, None, Precedence::None), // Class
     (None, None, Precedence::None), // otherwise
     (Some(literal), None, Precedence::None), // thoughtCrime
     (None, None, Precedence::None), // for
@@ -51,7 +52,7 @@ const RULES : [Rule ; 40] = [
     (None, Some(or), Precedence::Or), // or
     (None, None, Precedence::None), // redact
     (None, None, Precedence::None), // return
-    (None, None, Precedence::None),// super
+    (Some(super_), None, Precedence::None),// super
     (Some(this), None, Precedence::None), // this
     (Some(literal), None, Precedence::None), // truth
     (None, None, Precedence::None), // Var
@@ -84,7 +85,8 @@ pub struct Compiler {
 
 #[derive(Debug)]
 pub struct ClassCompiler {
-    enclosing : *mut ClassCompiler
+    enclosing : *mut ClassCompiler,
+    has_super : bool
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -712,15 +714,40 @@ fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token :
         let idx = make_constant(chunk, Value::Identifier(id.get_lexeme()));
         let line = class_token.get_line();
 
-        declare_variable(compiler, class_token);
+        declare_variable(compiler, &id);
         emit_bytes(chunk, Instruction::Class as u8, idx, line);
         define_variable(compiler, chunk, idx, line);
 
         let class_comp = Box::into_raw(Box::new(ClassCompiler {
-            enclosing : compiler.class_compiler
+            enclosing : compiler.class_compiler,
+            has_super : false
         }));
 
         compiler.class_compiler = class_comp;
+
+        // check for inheritance
+        if let Some(less) = (*compiler.tokens).next_if(|tok| if let TokenType::Less = tok.get_type() {true} else {false}) {
+            let Some(superclass) =  (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+                error_at(&less, "Expect superclass name");
+                return
+            };
+
+            // load superclass
+            variable(compiler, chunk, &superclass, false);
+            if id.get_lexeme() == superclass.get_lexeme() {
+                error_at(&id, "Class cannot inherit from itself");
+                return
+            }
+
+            begin_scope(compiler);
+            add_local(compiler, &Token::synthetic(TokenType::Super, &ustr("super")));
+            define_variable(compiler, chunk, 0, line);
+
+            // load subclass
+            named_variable(compiler, chunk, &id, false);
+            emit_byte(chunk, Instruction::Inherit as u8, line);
+            (*class_comp).has_super = true;
+        }
 
         named_variable(compiler, chunk, &id, false);
 
@@ -748,6 +775,10 @@ fn class_declaration(compiler : &mut Compiler, chunk : *mut Chunk, class_token :
         };
 
         emit_byte(chunk, Instruction::Pop as u8, class_token.get_line());
+
+        if (*class_comp).has_super {
+            end_scope(compiler, chunk, class_token);
+        }
 
         compiler.class_compiler = (*class_comp).enclosing;
         (*class_comp).enclosing = null_mut();
@@ -1058,7 +1089,7 @@ fn named_variable(compiler : &mut Compiler, chunk : *mut Chunk, name : &Token, c
     }
 }
 
-/// Returns index of local value.
+/// Returns index of local value. Follows stack semantics.
 fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
     for (index, local) in compiler.locals.iter().enumerate().rev() {
         if name.get_lexeme() == local.name {
@@ -1067,7 +1098,6 @@ fn resolve_local(compiler : &mut Compiler, name : &Token) -> Option<u8> {
                 return None
             }
 
-            // println!("Found {} at index {} in locals {:?}", name.get_lexeme(), index, compiler.locals);
             return Some(index as u8)
         }
     }
@@ -1096,8 +1126,6 @@ fn add_up(compiler : &mut Compiler, index : u8, is_local : bool) -> u8 {
     compiler.up_vals[up_count].is_local = is_local;
     compiler.up_vals[up_count].index = index;
 
-    // println!("Up vals at count {} {:?}", up_count, compiler.up_vals[up_count]);
-
     compiler.func_up_count += 1;
     up_count as u8
 }
@@ -1125,6 +1153,35 @@ fn resolve_up(compiler : &mut Compiler, name : &Token) -> Option<u8> {
         (&mut *compiler.enclosing).locals.get_mut(local as usize).unwrap().is_captured = true;
         Some(add_up(compiler, local, true))
     }
+}
+
+fn super_(compiler : &mut Compiler, chunk : *mut Chunk, super_token : &Token, _can_assign : bool) {
+    unsafe {
+        if compiler.class_compiler.is_null() {
+            error_at(super_token, "Can't user 'super' outside of a class");
+            return;
+        } else if !(*compiler.class_compiler).has_super {
+            error_at(super_token, "Can't user 'super' in a class with no superclass");
+            return;
+        }
+
+        let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Dot) else {
+            error_at(super_token, "Expect '.' after 'super'");
+            return;
+        };
+
+        let Some(method) = (*compiler.tokens).next_if(|tok| if let TokenType::Identifier(_) = tok.get_type() {true} else {false}) else {
+            error_at(super_token, "Expect superclass method name");
+            return;
+        };
+
+        let name = make_constant(chunk, Value::Identifier(method.get_lexeme()));
+
+        named_variable(compiler, chunk, &Token::synthetic(TokenType::This, &ustr("this")), false);
+        named_variable(compiler, chunk, &Token::synthetic(TokenType::Super, &ustr("super")), false);
+        emit_bytes(chunk, Instruction::GetSuper as u8, name, method.get_line());
+    }
+
 }
 
 fn number(_compiler : &mut Compiler, chunk : *mut Chunk, token : &Token, _can_assign : bool) {

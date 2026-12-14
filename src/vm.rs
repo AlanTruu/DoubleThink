@@ -183,7 +183,6 @@ impl VM {
 
                     unsafe {
                         frame = self.frames.as_mut_ptr().add(self.frames.len() - 1);
-
                     }
                 }
                 // constant
@@ -569,7 +568,7 @@ impl VM {
                         };
 
                         // check for property
-                        let val_or_none = instance.borrow().get_property(id).cloned();
+                        let val_or_none = instance.borrow().get_property(&id).cloned();
 
                         if let Some(val) = val_or_none {
                             self.stack.pop();
@@ -632,7 +631,38 @@ impl VM {
                         frame = frame.add(self.frames.len()-1);
                     }
                 }
-                _ => return InterpretResult::RuntimeError("No bytes", 0)
+                // Inherit
+                0x22 => {
+                    let super_class = self.stack[self.stack.len() - 2].clone();
+                    let sub_class = self.stack[self.stack.len() - 1].clone();
+
+                    if let Value::Class(super_class) = super_class {
+                        let Value::Class(sub_class) = sub_class else {
+                            return InterpretResult::RuntimeError("Superclass must inherit from class", index)
+                        };
+
+                        let mut sub_borrow = sub_class.borrow_mut();
+                        for (name, method) in super_class.borrow().get_methods() {
+                            sub_borrow.insert_method(name, method);
+                        }
+                    }
+                    self.stack.pop();
+                }
+                // Get Super
+                0x23 => {
+                    let Value::Identifier(name) = read_constant(frame).unwrap() else {
+                        return InterpretResult::RuntimeError("Expected property name", index)
+                    };
+
+                    let Value::Class(super_class) = self.stack.pop().unwrap() else {
+                        return InterpretResult::RuntimeError("Value is not a superclass", index)
+                    };
+
+                    if !bind_method(&mut self.stack, &super_class, &name) {
+                        return InterpretResult::RuntimeError("Could not bind method to superclass", index)
+                    }
+                }
+                _ => todo!()
             }
         }
         InterpretResult::Ok
@@ -642,10 +672,12 @@ impl VM {
 fn invoke(name : &Ustr, arg_count : u8, stack : &mut [Value]) -> Option<CallFrame> {
     let length = stack.len();
 
+
     let receiver = stack[length - arg_count as usize - 1].clone();
 
     if let Value::CInstance(instance) = receiver {
         let class = instance.borrow().get_class().clone();
+
         invoke_from_class(&class, name, arg_count, stack)
     } else {
         None

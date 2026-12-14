@@ -57,10 +57,10 @@ for (var i = 0; i < 100; i = i + 1) {
 }
 ```
 
-## Classes and objects
+## Ministries and objects
 
 ```typescript
-class Animal {
+Ministry Animal {
   func noise() {
     redact "*Animal noises*";
   }

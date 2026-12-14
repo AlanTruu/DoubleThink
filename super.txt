@@ -1,0 +1,14 @@
+Ministry Love {
+    func print() {
+        redact "Miniluv is in the air";
+    }
+}
+
+Ministry Lust < Love {
+    func print() {
+        super.print();
+    }
+}
+
+var mini = Lust();
+mini.print();

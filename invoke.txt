@@ -12,7 +12,7 @@ var time_1 = clock();
 var mini = Plenty("Hi I'm Miniplent");
 redact mini.show();
 
-for (var i = 0; i < 1; i = i + 1) {
+for (var i = 0; i < 1000; i = i + 1) {
     redact mini.show();
 }
 

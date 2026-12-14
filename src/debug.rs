@@ -86,6 +86,8 @@ pub fn disassemble_instruction(chunk : &Chunk, offset: usize) -> usize {
         0x1f => constant_instruction("OP_SET_PROPERTY", offset, chunk),
         0x20 => constant_instruction("OP_METHOD", offset, chunk),
         0x21 => invoke_instruction("OP_INVOKE", offset, chunk),
+        0x22 => simple_instruction("OP_INHERIT", offset),
+        0x23 => constant_instruction("OP_GET_SUPER", offset, chunk),
         _ => {
             println!("Unknown opcode {:?}", code);
             return offset + 1;
