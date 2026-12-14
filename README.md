@@ -60,19 +60,24 @@ for (var i = 0; i < 100; i = i + 1) {
 ## Ministries and objects
 
 ```typescript
-Ministry Animal {
-  func noise() {
-    redact "*Animal noises*";
+Ministry Love {
+  func whoami() {
+    redact "Ministry of Love";
   }
 
-  func init(eye_count, leg_count) {
-    this.eyes = eye_count;
-    this.legs = leg_count;
+  func init(num_1, num_2) {
+    this.num_1 = num_1;
+    this.num_1 = num_1;
+  }
+
+  func add() {
+    return this.num_1 + this.num_2
   }
 }
 
-var pig = Animal(2, 4);
-pig.noise();
+var miniluv = Love(2, 2);
+miniluv.whoami();
+miniluv.add();
 ```
 
 ## Standard library functions
@@ -81,7 +86,8 @@ pig.noise();
 var time_1 = time();
 
 // Do work here
-
+var str = "I'm a string";
+redact type(str);
 var time_2 = time();
 
 redact time_2 - time_1;
