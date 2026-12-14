@@ -71,7 +71,7 @@ Ministry Love {
   }
 
   func add() {
-    return this.num_1 + this.num_2
+    return this.num_1 + this.num_2;
   }
 }
 
