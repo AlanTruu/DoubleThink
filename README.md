@@ -79,6 +79,18 @@ var miniluv = Love(2, 2);
 miniluv.whoami();
 miniluv.add();
 ```
+## Deleting properties
+```typescript
+ministry Plenty {
+  func init(name) {
+    this.name = name;
+  }
+}
+
+var miniplent = Plenty("miniplent");
+miniplent.name = nil;
+
+```
 
 ## Standard library functions
 
