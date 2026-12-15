@@ -20,7 +20,9 @@
 
 ## Printing
 
-`redact "this will print";`
+```typescript
+redact "this will print";
+```
 
 ## Function declaration and usage
 
@@ -79,7 +81,9 @@ var miniluv = Love(2, 2);
 miniluv.whoami();
 miniluv.add();
 ```
+
 ## Deleting properties
+
 ```typescript
 ministry Plenty {
   func init(name) {
