@@ -1,4 +1,4 @@
-Ministry Sunbringer {
+ministry Sunbringer {
 
 }
 
@@ -17,7 +17,7 @@ redact instance.first + inst_2.first;
 
 redact type(inst_2);
 
-Ministry Love {
+ministry Love {
 }
 
 redact Love;

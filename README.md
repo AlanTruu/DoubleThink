@@ -60,7 +60,7 @@ for (var i = 0; i < 100; i = i + 1) {
 ## Ministries and objects
 
 ```typescript
-Ministry Love {
+ministry Love {
   func whoami() {
     redact "Ministry of Love";
   }

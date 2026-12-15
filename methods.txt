@@ -1,4 +1,4 @@
-Ministry Truth {
+ministry Truth {
     func init(a, b) {
         this.a = a;
         this.b = b;
