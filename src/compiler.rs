@@ -80,7 +80,8 @@ pub struct Compiler {
     pub enclosing : *mut Compiler,
     pub func_up_count : u8,
     pub up_vals : [UpVal ; MAX_UPS as usize],
-    pub class_compiler : *mut ClassCompiler
+    pub class_compiler : *mut ClassCompiler,
+    pub break_points : Vec<usize>,
 }
 
 #[derive(Debug)]
@@ -155,7 +156,8 @@ impl Compiler {
             enclosing : null_mut(),
             func_up_count : 0,
             up_vals : [UpVal::default(); MAX_UPS as usize],
-            class_compiler : null_mut()
+            class_compiler : null_mut(),
+            break_points : Vec::new()
         }
     }
 
@@ -181,7 +183,8 @@ impl Compiler {
             enclosing,
             func_up_count : 0,
             up_vals : [UpVal::default(); MAX_UPS as usize],
-            class_compiler : null_mut()
+            class_compiler : null_mut(),
+            break_points : Vec::new()
         }
     }
 
@@ -441,10 +444,25 @@ fn statement(compiler : &mut Compiler, chunk : *mut Chunk) {
             begin_scope(compiler);
             block(compiler, chunk, &left_brace);
             end_scope(compiler, chunk, &left_brace);
+        } else if let Some(break_token) = (*compiler.tokens).next_if(|tok| if let TokenType::Break = tok.get_type() {true} else {false}) {
+            break_statement(compiler, chunk, &break_token);
         } else {
             expression_statement(compiler, chunk);
         }
     }
+}
+
+fn break_statement(compiler : &mut Compiler, chunk : *mut Chunk, break_token : &Token) {
+    let offset = emit_jump(chunk, Instruction::Jump as u8, break_token.get_line());
+    compiler.break_points.push(offset);
+
+    unsafe {
+        let Some(_) = eat_token(&mut *compiler.tokens, TokenType::Semicolon) else {
+            error_at(break_token, "Expect ';' after 'break'");
+            return
+        };
+    }
+
 }
 
 fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Token) {
@@ -524,6 +542,10 @@ fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Toke
         }
 
         end_scope(compiler, chunk, for_token);
+    }
+
+    if compiler.break_points.len() > 0 {
+        patch_jump(chunk, compiler.break_points.pop().unwrap());
     }
 }
 
@@ -878,6 +900,10 @@ fn while_statement(compiler : &mut Compiler, chunk : *mut Chunk, while_token : &
 
         patch_jump(chunk, exit_jump);
         emit_byte(chunk, Instruction::Pop as u8, line_number);
+    }
+
+    if compiler.break_points.len() > 0 {
+        patch_jump(chunk, compiler.break_points.pop().unwrap());
     }
 }
 

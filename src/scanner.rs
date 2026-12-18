@@ -53,6 +53,7 @@ pub enum TokenType {
     While = 37,
     Error = 38,
     EoF = 39, // End of File
+    Break = 40,
 }
 
 impl TokenType {
@@ -98,6 +99,7 @@ impl TokenType {
             TokenType::While => 37,
             TokenType::Error => 38,
             TokenType::EoF => 39,
+            TokenType::Break => 40
         }
     }
 }
@@ -253,6 +255,7 @@ pub fn init_scanner(source : &str) -> Vec<Token> {
                         "for" => TokenType::For,
                         "func" => TokenType::Func,
                         "this" => TokenType::This,
+                        "break" => TokenType::Break,
                         _ => TokenType::Identifier(u_1)
                     };
 

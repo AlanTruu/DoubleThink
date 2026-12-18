@@ -1,3 +1,8 @@
-for (var i = 0; i < 10000; i = i + 1) {
+for (var i = 0; i < 100; i = i + 1) {
+    on (i == 50) {
+        break;
+    }
     redact i;
 }
+
+redact "SIXSEVEN";

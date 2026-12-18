@@ -1,5 +1,8 @@
 var i = 0;
 while (i < 10) {
+    on (i == 4) {
+        break;
+    }
     redact i;
     i = i + 1;
 }

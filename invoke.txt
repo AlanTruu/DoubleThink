@@ -1,4 +1,4 @@
-Ministry Plenty {
+ministry Plenty {
     func init(name) {
         this.name = name;
     }
