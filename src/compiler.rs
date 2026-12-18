@@ -546,8 +546,6 @@ fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Toke
         }
         end_scope(compiler, chunk, for_token);
     }
-
-
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
