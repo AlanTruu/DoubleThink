@@ -541,12 +541,13 @@ fn for_statement(compiler : &mut Compiler, chunk : *mut Chunk, for_token : &Toke
             emit_byte(chunk, Instruction::Pop as u8, line_number);
         }
 
+        if compiler.break_points.len() > 0 {
+            patch_jump(chunk, compiler.break_points.pop().unwrap());
+        }
         end_scope(compiler, chunk, for_token);
     }
 
-    if compiler.break_points.len() > 0 {
-        patch_jump(chunk, compiler.break_points.pop().unwrap());
-    }
+
 }
 
 fn expression_statement(compiler : &mut Compiler, chunk : *mut Chunk) {
@@ -896,7 +897,7 @@ fn while_statement(compiler : &mut Compiler, chunk : *mut Chunk, while_token : &
 
         emit_byte(chunk, Instruction::Pop as u8, line_number); // remove value of expression
         statement(compiler, chunk);
-        
+
         emit_loop(chunk, loop_start, line_number);
         patch_jump(chunk, exit_jump);
         emit_byte(chunk, Instruction::Pop as u8, line_number);

@@ -56,6 +56,11 @@ while (truth) {
 
 for (var i = 0; i < 100; i = i + 1) {
   redact "Cheese";
+
+  on (i == 5) {
+    break;
+    
+  }
 }
 ```
 

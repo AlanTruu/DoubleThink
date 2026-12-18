@@ -1,8 +1,15 @@
-for (var i = 0; i < 100; i = i + 1) {
-    on (i == 50) {
+for (var i = 0; i < 10; i = i + 1) {
+    on (i == 6) {
         break;
     }
     redact i;
 }
 
 redact "SIXSEVEN";
+
+for (var j = 0; j < 10; j = j + 1) {
+  redact "Cheese";
+  on (j == 8) {
+    break;
+  }
+}
