@@ -5,4 +5,7 @@ while (i < 10) {
     }
     redact i;
     i = i + 1;
+
+    var j = 0;
+    redact j;
 }

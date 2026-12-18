@@ -896,8 +896,8 @@ fn while_statement(compiler : &mut Compiler, chunk : *mut Chunk, while_token : &
 
         emit_byte(chunk, Instruction::Pop as u8, line_number); // remove value of expression
         statement(compiler, chunk);
+        
         emit_loop(chunk, loop_start, line_number);
-
         patch_jump(chunk, exit_jump);
         emit_byte(chunk, Instruction::Pop as u8, line_number);
     }
